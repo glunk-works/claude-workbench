@@ -72,7 +72,7 @@ unset GH_HOST GH_ENTERPRISE_TOKEN GITHUB_TOKEN
 # --- the token: checked before any row request ----------------------------------------------
 tokfile=$(admin_token_file "$owner" "$name")
 stop_token() {
-  die "no usable admin token for $repo ($1); if one is on file, run: wow-admin $repo --revoke; then mint one with: wow-admin $repo --perms administration=write,contents=read,actions=read"
+  die "no usable admin token for $repo ($1); if one is on file, run: $(home_env) wow-admin $repo --revoke; then mint one with: $(home_env) wow-admin $repo --perms administration=write,contents=read,actions=read"
 }
 TOK=$(sh "$here/token-check.sh" token "$tokfile" 2>/dev/null) && [ -n "$TOK" ] || stop_token "token file"
 GH_TOKEN=$TOK gh api --hostname github.com --paginate installation/repositories \
@@ -335,5 +335,5 @@ row 'dev App installation' "$UI" 'no installation token can list another App'"'"
 row 'org secrets' "$UI" 'the admin App holds no secrets permission; a secret the repo'"'"'s workflows use must have this repo in its visibility'
 row 'fork pull request workflows' "$UI" 'not read by this command; the setting applies to a private repo'
 
-echo "wow-preflight: done; revoke the admin token now: wow-admin $repo --revoke" >&2
+echo "wow-preflight: done; revoke the admin token now: $(home_env) wow-admin $repo --revoke" >&2
 exit 0

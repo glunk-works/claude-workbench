@@ -161,7 +161,7 @@ for k in 'reviewer App installation' 'dev App installation' 'org secrets' 'fork 
 done
 assert_eq "all ok: no approval rule parameters row, a ruleset declares pull_request" 0 "$(rows | grep -c 'approval rule parameters' || true)"
 assert_eq "all ok: every row has three fields" 0 "$(awk -F'\t' 'NF != 3' "$tmp/out" | wc -l | tr -d ' ')"
-assert_eq "all ok: the revoke line on stderr" "wow-preflight: done; revoke the admin token now: wow-admin o/r --revoke" "$(tail -n 1 "$tmp/err")"
+assert_eq "all ok: the revoke line on stderr" "wow-preflight: done; revoke the admin token now: WOW_HOME='$WOW_HOME' wow-admin o/r --revoke" "$(tail -n 1 "$tmp/err")"
 assert_eq "all ok: every call carried the token in GH_TOKEN" 0 "$(grep -c bad "$STUBS/tok.log" || true)"
 
 # --- CR-ending tool output (Git Bash with native .exe tools) ---------------------------------
@@ -338,7 +338,7 @@ stops() { # stops <label>: exit 1, no row endpoint requested
 }
 setup_ok; rm -f "$WOW_HOME/admin/o/r/admin-token"; run
 stops "a missing token file"
-case "$(cat "$tmp/err")" in *"wow-admin o/r --revoke"*"wow-admin o/r --perms administration=write,contents=read,actions=read"*) echo "ok - a stop names the revoke and the mint" ;; *) echo "FAIL - a stop names the revoke and the mint: $(cat "$tmp/err")" >&2; fail=1 ;; esac
+case "$(cat "$tmp/err")" in *"WOW_HOME='$WOW_HOME' wow-admin o/r --revoke"*"WOW_HOME='$WOW_HOME' wow-admin o/r --perms administration=write,contents=read,actions=read"*) echo "ok - a stop names the revoke and the mint" ;; *) echo "FAIL - a stop names the revoke and the mint: $(cat "$tmp/err")" >&2; fail=1 ;; esac
 setup_ok; write_token "$TOKEN" 2000-01-01T00:00:00Z; run
 stops "an expired token"
 setup_ok; write_token "ghs_short" 2099-01-01T00:00:00Z; run

@@ -131,14 +131,16 @@ take_lock() {
   locked=1
 }
 
-# live_check <file> <owner/name to revoke>: refuse while a live or unreadable token is on file; an expired one passes.
+# live_check <file> <owner/name to revoke> [bare]: refuse while a live or unreadable token is on file; an expired one passes.
+# The advised revoke carries the WOW_HOME= prefix, except with a third argument (a copy under the tokens root: bare command).
 live_check() {
+  if [ -n "${3:-}" ]; then rv="wow-admin $2 --revoke"; else rv="$(home_env) wow-admin $2 --revoke"; fi
   [ -e "$1" ] || [ -L "$1" ] || return 0
   exp=$(sed -n 2p "$1" 2>/dev/null || true)
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   case "$exp" in
-    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) [ "$exp" \< "$now" ] || die "a live admin token for $repo is on file in $1 (expires $exp); run: wow-admin $2 --revoke" ;;
-    *) die "unreadable expiry in $1; run: wow-admin $2 --revoke, or delete the file by hand" ;;
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) [ "$exp" \< "$now" ] || die "a live admin token for $repo is on file in $1 (expires $exp); run: $rv" ;;
+    *) die "unreadable expiry in $1; run: $rv, or delete the file by hand" ;;
   esac
 }
 
@@ -185,7 +187,7 @@ if [ -z "$revoke" ]; then
     esac
   fi
   # A live legacy token at this owner's own path blocks a mint in every home; --revoke clears it.
-  live_check "$legacyfile" "$arg"
+  live_check "$legacyfile" "$arg" bare
   # Every other owner's copy for this repo, read with globbing on for this one expansion only
   # (this script runs with set -f). A pattern that matches nothing stays literal and is skipped.
   # The home's own admin/ is read in every home. Only a home without tokens-root also reads the
@@ -198,7 +200,7 @@ if [ -z "$revoke" ]; then
     [ "$f" != "$ownfile" ] && [ "$f" != "$legacyfile" ] || continue
     [ -e "$f" ] || [ -L "$f" ] || continue
     d=${f%/*}; d=${d%/*}; o=${d##*/}
-    live_check "$f" "$o/$repo"
+    case "$f" in "$wow_home"/admin/*) live_check "$f" "$o/$repo" ;; *) live_check "$f" "$o/$repo" bare ;; esac
   done
   # a live leftover from before #1340 blocks a mint too; --revoke clears it
   [ -z "$tokfile" ] || live_check "$tokfile" "$arg"
@@ -263,7 +265,7 @@ $1"; fi; }
         call_token GET "$t" https://api.github.com/installation/repositories || { emit_failed; die "curl failed on the confirming read"; }
         echo "GET /installation/repositories with the same token: HTTP $code"
         if [ "$code" = 401 ]; then msg="revoked the admin token for $arg"
-        else fail "the revoke of the admin token for $arg was not confirmed (the confirming read answered HTTP $code); the token file is kept; run wow-admin $arg --revoke again (a second revoke gets 401 on the DELETE and removes the file)"; kept "$@"; return 0; fi ;;
+        else fail "the revoke of the admin token for $arg was not confirmed (the confirming read answered HTTP $code); the token file is kept; run $(home_env) wow-admin $arg --revoke again (a second revoke gets 401 on the DELETE and removes the file)"; kept "$@"; return 0; fi ;;
       *) fail "GitHub answered HTTP $code; the token file is kept"; kept "$@"; return 0 ;;
     esac
     for f in "$@"; do
@@ -324,4 +326,4 @@ account=$(sh "$here/mint.sh" --client-id "$client_id" --installation-id "$inst_i
 token_dir admin "$owner/$repo" >/dev/null
 sh "$here/mint.sh" --client-id "$client_id" --installation-id "$inst_id" --key "$tmpd/key.pem" \
   --repos "$repo" --perms "$perms" --out "$ownfile" --print-grant
-echo "admin token for $arg written to $ownfile (outside every container mount); revoke with: wow-admin $arg --revoke"
+echo "admin token for $arg written to $ownfile (outside every container mount); revoke with: $(home_env) wow-admin $arg --revoke"

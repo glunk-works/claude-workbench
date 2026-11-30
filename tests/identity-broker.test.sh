@@ -479,9 +479,17 @@ check "install: ...and the install still exits 0" test "$rc" -eq 0
 reset; set_repos '"acme/alpha", "acme/beta"'; echo '{"repos": ["acme/alpha", "acme/beta"]}' >"$home/review-poll.json"
 mkdir -p "$home/tokens/acme/alpha"; printf 'ghs_leftover\n2099-01-01T00:00:00Z\n' >"$home/tokens/acme/alpha/admin-token"
 run_install
-check "install: a legacy admin-token gets one warning naming its path and the revoke" test "$(tr '\\' '/' <"$tmp/out" | grep -c -F "$(wp "$home")/tokens/acme/alpha/admin-token is a leftover admin token: wow-admin no longer writes there; run: wow-admin acme/alpha --revoke")" -eq 1
+check "install: a legacy admin-token gets one warning naming its path and the revoke" test "$(tr '\\' '/' <"$tmp/out" | grep -c -F "$(wp "$home")/tokens/acme/alpha/admin-token is a leftover admin token: wow-admin no longer writes there; run in Git Bash: WOW_HOME='$(wp "$home")' wow-admin acme/alpha --revoke")" -eq 1
 check "install: ...and no other warning, the exit stays 0" test "$rc" -eq 0 -a "$(xc_warns)" -eq 1
 check "install: ...and the file is left in place" test -f "$home/tokens/acme/alpha/admin-token"
+# a home whose path holds a single quote: the warning's prefix writes it as quote-backslash-quote-quote (compared without the backslash rewrite above)
+home_main=$home; home="$tmp/odd'home"; mkdir "$home"; cp -R "$home_main"/. "$home"/
+reset; set_repos '"acme/alpha"'; echo '{"repos": ["acme/alpha"]}' >"$home/review-poll.json"
+mkdir -p "$home/tokens/acme/alpha"; printf 'ghs_leftover\n2099-01-01T00:00:00Z\n' >"$home/tokens/acme/alpha/admin-token"
+run_install
+odd_q=$(printf '%s' "$(wp "$home")" | sed "s/'/'\\\\''/g")
+check "install: a quoted home: the warning's prefix escapes the single quote" test "$(grep -c -F "run in Git Bash: WOW_HOME='$odd_q' wow-admin acme/alpha --revoke" "$tmp/out")" -eq 1
+home=$home_main
 reset; set_repos '"acme/alpha", "acme/beta"'; echo '{"repos": ["acme/alpha", "acme/beta"]}' >"$home/review-poll.json"
 run_install
 check "install: with no admin-token there is no such warning" test "$(grep -c 'leftover admin token' "$tmp/out")" -eq 0

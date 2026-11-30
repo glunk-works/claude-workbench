@@ -190,7 +190,7 @@ case "$(detail 'audit log: rename')" in *"action:repo.rename"*"from $SINCE to th
 assert_eq "clean: --until is not in the by hand lines" 0 "$(grep -c "$UNTIL_LATE" "$tmp/out" || true)"
 assert_eq "clean: the default-branch row names the branch" "no activity on main in the window" "$(detail 'default-branch activity')"
 assert_eq "clean: every call carried the token" 0 "$(grep -c bad "$STUBS/tok.log" || true)"
-assert_eq "clean: the revoke line on stderr" "wow-readback: done; revoke the admin token now: wow-admin o/r --revoke" "$(tail -n 1 "$tmp/err")"
+assert_eq "clean: the revoke line on stderr" "wow-readback: done; revoke the admin token now: WOW_HOME='$WOW_HOME' wow-admin o/r --revoke" "$(tail -n 1 "$tmp/err")"
 
 # --- CR-ending tool output ------------------------------------------------------------------
 setup_ok; run o/r --since "$SINCE"; cp "$tmp/out" "$tmp/out.plain"
@@ -591,7 +591,7 @@ stops() { # stops <label>: exit 1, no table, no request but the installation rea
 setup_ok; rm -f "$WOW_HOME/admin/o/r/admin-token"; run
 stops "a missing token file"
 assert_eq "a missing token file: no gh call at all" 0 "$([ -f "$STUBS/gh.log" ] && wc -l <"$STUBS/gh.log" | tr -d ' ' || echo 0)"
-case "$(cat "$tmp/err")" in *"wow-admin o/r --revoke"*"wow-admin o/r --perms administration=write,contents=read,actions=read"*) echo "ok - a stop names the revoke and the mint" ;; *) echo "FAIL - a stop names the revoke and the mint: $(cat "$tmp/err")" >&2; fail=1 ;; esac
+case "$(cat "$tmp/err")" in *"WOW_HOME='$WOW_HOME' wow-admin o/r --revoke"*"WOW_HOME='$WOW_HOME' wow-admin o/r --perms administration=write,contents=read,actions=read"*) echo "ok - a stop names the revoke and the mint" ;; *) echo "FAIL - a stop names the revoke and the mint: $(cat "$tmp/err")" >&2; fail=1 ;; esac
 setup_ok; write_token "$TOKEN" 2000-01-01T00:00:00Z; run
 stops "an expired token"
 assert_eq "an expired token: no gh call at all" 0 "$([ -f "$STUBS/gh.log" ] && wc -l <"$STUBS/gh.log" | tr -d ' ' || echo 0)"

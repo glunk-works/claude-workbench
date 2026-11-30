@@ -72,6 +72,9 @@ wow_home=${WOW_HOME:-${HOME:-}/.config/glunk-identity}
 
 die() { echo "$prog: $1" >&2; exit "${2:-1}"; }
 
+# home_env: WOW_HOME='<home>' for a printed command, single-quoted for a POSIX shell, no trailing newline.
+home_env() { printf "WOW_HOME='%s'" "$(printf '%s' "$wow_home" | sed "s/'/'\\\\''/g")"; }
+
 # app_get <app> <field>: a bare value (letters, digits, . _ -) from apps.json, or empty.
 # <app> and <field> are fixed words from the caller, never user input.
 app_get() {
