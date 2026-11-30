@@ -250,7 +250,7 @@ STUB_BODY= run sh "$admin" acme/repo1 --revoke
 assert_eq "revoke 204 then 200 rc" 1 "$rc"
 [ -e "$tokfile" ] && ok || bad "revoke 204 then 200" "token file removed"
 assert_eq "revoke 204 then 200 names the read status" 1 "$(printf '%s' "$out" | grep -c 'confirming read answered HTTP 200' || true)"
-assert_eq "revoke 204 then 200 says to run the revoke again" 1 "$(printf '%s' "$out" | grep -c 'run wow-admin acme/repo1 --revoke again' || true)"
+assert_eq "revoke 204 then 200 says to run the revoke again" 1 "$(printf '%s' "$out" | grep -Fc "run WOW_HOME='$home' wow-admin acme/repo1 --revoke again" || true)"
 assert_eq "revoke 204 then 200 prints no token" 0 "$(printf '%s' "$out" | grep -c "$TOKEN" || true)"
 # a DELETE 401 removes the file with no second request
 put_own
@@ -485,6 +485,7 @@ untouched() {
   assert_eq "$2: no unlocked key left" 0 "$(ls -A "$1" | grep -c '^\.unlock' || true)"
 }
 has_msg() { case "$out" in *"$2"*) ok ;; *) bad "$1" "'$2' not in: $out" ;; esac; }
+no_env() { case "$out" in *WOW_HOME=*) bad "$1" "WOW_HOME= in: $out" ;; *) ok ;; esac; }
 
 # no broker.json, and an entry equal to the argument: only the owner file, no tokens/<name>
 for case_name in none exact; do
@@ -501,7 +502,7 @@ for case_name in none exact; do
   only_admin "mint [$case_name] repo directory holds only admin-token" "$h/admin/acme/repo1"
   [ ! -e "$h/tokens" ] && ok || bad "mint [$case_name]" "created tokens/"
   assert_eq "mint [$case_name] output names the owner file" 1 "$(printf '%s' "$out" | grep -c "$h/admin/acme/repo1/admin-token" || true)"
-  assert_eq "mint [$case_name] output names the owner/name revoke" 1 "$(printf '%s' "$out" | grep -c 'wow-admin acme/repo1 --revoke' || true)"
+  assert_eq "mint [$case_name] output names the owner/name revoke, with the home" 1 "$(printf '%s' "$out" | grep -Fc "revoke with: WOW_HOME='$h' wow-admin acme/repo1 --revoke" || true)"
   assert_eq "mint [$case_name] no token in output" 0 "$(printf '%s' "$out" | grep -c "$TOKEN" || true)"
   assert_eq "mint [$case_name] no passphrase in output" 0 "$(printf '%s' "$out" | grep -c 'correct-horse' || true)"
   assert_eq "mint [$case_name] no token in argv" 0 "$(grep -c "$TOKEN" "$tmp/stub/argv" || true)"
@@ -597,7 +598,7 @@ for bj in none present; do
   mint_in "$h"
   assert_eq "other owner live [$bj] rc" 1 "$rc"
   assert_eq "other owner live [$bj] curl uncalled" 0 "$(calls)"
-  has_msg "other owner live [$bj] names owner/name" "beta/repo1 --revoke"
+  has_msg "other owner live [$bj] names owner/name" "run: WOW_HOME='$h' wow-admin beta/repo1 --revoke"
   [ ! -e "$h/admin/acme" ] && ok || bad "other owner live [$bj]" "created admin/acme"
   assert_eq "other owner live [$bj] no unlocked key left" 0 "$(ls -A "$h" | grep -c '^\.unlock' || true)"
   # revoking the owner it names clears the block, and the mint then goes through
@@ -622,14 +623,14 @@ mkdir -p "$h/admin/beta/repo1"; printf 'junk\n' >"$h/admin/beta/repo1/admin-toke
 mint_in "$h"
 assert_eq "another owner's unreadable token blocks: rc" 1 "$rc"
 assert_eq "another owner's unreadable token blocks: curl uncalled" 0 "$(calls)"
-has_msg "another owner's unreadable token names owner/name" "beta/repo1 --revoke"
+has_msg "another owner's unreadable token names owner/name" "run: WOW_HOME='$h' wow-admin beta/repo1 --revoke, or"
 # a second live owner among several still blocks (the scan reads every match, not the first)
 h=$(newhome oo-several)
 put_tok "$h/admin/aaa/repo1/admin-token" "$TOKEN" 2000-01-01T00:00:00Z
 put_tok "$h/admin/zzz/repo1/admin-token"
 mint_in "$h"
 assert_eq "an expired first match does not hide a live later one: rc" 1 "$rc"
-has_msg "an expired first match does not hide a live later one" "zzz/repo1 --revoke"
+has_msg "an expired first match does not hide a live later one" "run: WOW_HOME='$h' wow-admin zzz/repo1 --revoke"
 
 # a live leftover bare copy (the layout before #1340) blocks a mint and is revoked by naming the repo
 h=$(newhome leftover-live)
@@ -637,7 +638,7 @@ put_tok "$h/tokens/repo1/admin-token"
 mint_in "$h"
 assert_eq "leftover bare copy live rc" 1 "$rc"
 assert_eq "leftover bare copy live curl uncalled" 0 "$(calls)"
-has_msg "leftover bare copy live names the revoke" "wow-admin acme/repo1 --revoke"
+has_msg "leftover bare copy live names the revoke" "run: WOW_HOME='$h' wow-admin acme/repo1 --revoke"
 [ ! -e "$h/admin/acme/repo1/admin-token" ] && ok || bad "leftover bare copy live" "wrote the owner file"
 q 204 401; STUB_BODY= revoke_in "$h"
 assert_eq "revoke of a leftover bare copy rc" 0 "$rc"
@@ -653,7 +654,8 @@ put_tok "$h/tokens/acme/repo1/admin-token"
 mint_in "$h"
 assert_eq "legacy token live: mint rc" 1 "$rc"
 assert_eq "legacy token live: curl uncalled" 0 "$(calls)"
-has_msg "legacy token live: the message names the revoke" "wow-admin acme/repo1 --revoke"
+has_msg "legacy token live: the message names the bare revoke" "run: wow-admin acme/repo1 --revoke"
+no_env "legacy token live: no WOW_HOME prefix"
 [ ! -e "$h/admin" ] && ok || bad "legacy token live" "created admin/"
 assert_eq "legacy token live: no unlocked key left" 0 "$(ls -A "$h" | grep -c '^\.unlock' || true)"
 h=$(newhome legacy-unreadable)
@@ -661,7 +663,8 @@ mkdir -p "$h/tokens/acme/repo1"; printf 'junk\n' >"$h/tokens/acme/repo1/admin-to
 mint_in "$h"
 assert_eq "legacy token unreadable: mint rc" 1 "$rc"
 assert_eq "legacy token unreadable: curl uncalled" 0 "$(calls)"
-has_msg "legacy token unreadable: the message names the revoke" "wow-admin acme/repo1 --revoke"
+has_msg "legacy token unreadable: the message names the bare revoke" "run: wow-admin acme/repo1 --revoke, or"
+no_env "legacy token unreadable: no WOW_HOME prefix"
 h=$(newhome legacy-expired)
 put_tok "$h/tokens/acme/repo1/admin-token" "$TOKEN" 2000-01-01T00:00:00Z
 mint_in "$h"
@@ -709,8 +712,8 @@ q 204 200 500; STUB_BODY= revoke_in "$h"
 rm -f "$tmp/stub/statuses"
 assert_eq "revoke 204-200-500: rc" 1 "$rc"
 assert_eq "revoke 204-200-500: three calls" 3 "$(calls)"
-assert_eq "revoke 204-200-500 keeps the advice to run again" 1 "$(printf '%s\n' "$out" | grep -c "run wow-admin acme/repo1 --revoke again" || true)"
-assert_eq "revoke 204-200-500 puts the advice on a prefixed line" 1 "$(printf '%s\n' "$out" | grep -c '^wow-admin: .*run wow-admin acme/repo1 --revoke again' || true)"
+assert_eq "revoke 204-200-500 keeps the advice to run again" 1 "$(printf '%s\n' "$out" | grep -Fc "run WOW_HOME='$h' wow-admin acme/repo1 --revoke again" || true)"
+assert_eq "revoke 204-200-500 puts the advice on a prefixed line" 1 "$(printf '%s\n' "$out" | grep -c "^wow-admin: .*run WOW_HOME='$h' wow-admin acme/repo1 --revoke again" || true)"
 assert_eq "revoke 204-200-500 names the legacy kept path on its own line" 1 "$(printf '%s\n' "$out" | grep -Fxc "wow-admin: kept $h/tokens/acme/repo1/admin-token" || true)"
 assert_eq "revoke 204-200-500 names the own kept path on its own line" 1 "$(printf '%s\n' "$out" | grep -Fxc "wow-admin: kept $h/admin/acme/repo1/admin-token" || true)"
 assert_eq "revoke 204-200-500 names the own token's failure" 1 "$(printf '%s\n' "$out" | grep -c "GitHub answered HTTP 500" || true)"
@@ -989,7 +992,8 @@ put_tok "$dh/tokens/acme/repo1/admin-token"
 mint_in "$h"
 assert_eq "tokens root, live legacy token in the default home: mint rc" 1 "$rc"
 assert_eq "tokens root, live legacy token in the default home: curl uncalled" 0 "$(calls)"
-has_msg "tokens root, live legacy token names the revoke" "wow-admin acme/repo1 --revoke"
+has_msg "tokens root, live legacy token names the bare revoke" "run: wow-admin acme/repo1 --revoke"
+no_env "tokens root, live legacy token: no WOW_HOME prefix"
 put_tok "$dh/tokens/acme/repo1/admin-token" "$TOKEN" 2000-01-01T00:00:00Z
 mint_in "$h"
 assert_eq "tokens root, expired legacy token: mint rc" 0 "$rc"
@@ -1000,7 +1004,7 @@ put_tok "$h/admin/beta/repo1/admin-token"
 mint_in "$h"
 assert_eq "tokens root, live admin token under another owner: mint rc" 1 "$rc"
 assert_eq "tokens root, live admin token under another owner: curl uncalled" 0 "$(calls)"
-has_msg "tokens root, live admin token under another owner names owner/name" "beta/repo1 --revoke"
+has_msg "tokens root, live admin token under another owner names owner/name" "run: WOW_HOME='$h' wow-admin beta/repo1 --revoke"
 
 # a lock held in the default home refuses mint and revoke
 newfh; default_home
@@ -1204,6 +1208,44 @@ for pt in wow-admin wow-review-mint; do
   assert_eq "$pt through PATH sourced the wow-common.sh beside the tool" yes "$([ -e "$tmp/pathbin-$pt/marker" ] && echo yes || echo no)"
   assert_eq "$pt through PATH never sourced the cwd's wow-common.sh" no "$([ -e "$tmp/pathcwd-$pt/marker" ] && echo yes || echo no)"
 done
+
+# unreadable-expiry refusals carry the prefix too: the own token, and the leftover from before #1340
+h=$(newhome unreadable-own)
+mkdir -p "$h/admin/acme/repo1"; printf 'junk\n' >"$h/admin/acme/repo1/admin-token"
+mint_in "$h"
+assert_eq "own token unreadable expiry: rc" 1 "$rc"
+has_msg "own token unreadable expiry names the prefixed revoke" "run: WOW_HOME='$h' wow-admin acme/repo1 --revoke, or"
+h=$(newhome unreadable-leftover)
+mkdir -p "$h/tokens/repo1"; printf 'junk\n' >"$h/tokens/repo1/admin-token"
+mint_in "$h"
+assert_eq "leftover unreadable expiry: rc" 1 "$rc"
+has_msg "leftover unreadable expiry names the prefixed revoke" "run: WOW_HOME='$h' wow-admin acme/repo1 --revoke, or"
+
+# another owner's copy under the tokens root, found by the scan, keeps the bare revoke
+h=$(newhome oo-tokens-root)
+put_tok "$h/tokens/beta/repo1/admin-token"
+mint_in "$h"
+assert_eq "other owner's copy under the tokens root: rc" 1 "$rc"
+has_msg "other owner's copy under the tokens root names the bare revoke" "run: wow-admin beta/repo1 --revoke"
+no_env "other owner's copy under the tokens root: no WOW_HOME prefix"
+
+# a home whose path holds a space and a single quote: the printed prefix is POSIX-quoted, and the printed revoke, run as
+# printed in a shell exporting another home, acts on the printed home
+h=$(newhome "odd 'home")
+put_tok "$h/admin/acme/repo1/admin-token"
+mint_in "$h"
+assert_eq "odd home: live token refuses a mint" 1 "$rc"
+quoted="WOW_HOME='$(printf '%s' "$h" | sed "s/'/'\\\\''/g")'"
+has_msg "odd home: the prefix is quoted" "run: $quoted wow-admin acme/repo1 --revoke"
+cmd=${out#*run: }
+mkdir -p "$tmp/wbin"
+printf '#!/bin/sh\nexec sh "%s" "$@"\n' "$admin" >"$tmp/wbin/wow-admin"
+chmod 755 "$tmp/wbin/wow-admin"
+other=$(newhome other-home)
+q 204 401; STUB_BODY= run env WOW_HOME="$other" PATH="$tmp/wbin:$tmp/bin:$PATH" sh -c "$cmd"
+rm -f "$tmp/stub/statuses"
+assert_eq "odd home: the printed revoke run as printed: rc" 0 "$rc"
+[ ! -e "$h/admin/acme/repo1/admin-token" ] && ok || bad "odd home: the printed revoke" "token kept in the printed home"
 
 HOME=$real_home; export HOME
 

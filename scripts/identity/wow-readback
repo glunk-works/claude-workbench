@@ -155,7 +155,7 @@ unset GH_HOST GH_ENTERPRISE_TOKEN GITHUB_TOKEN
 # --- the token: checked before any request ----------------------------------------------------
 tokfile=$(admin_token_file "$owner" "$name")
 stop_token() {
-  die "no usable admin token for $repo ($1); if one is on file, run: wow-admin $repo --revoke; then mint one with: wow-admin $repo --perms administration=write,contents=read,actions=read"
+  die "no usable admin token for $repo ($1); if one is on file, run: $(home_env) wow-admin $repo --revoke; then mint one with: $(home_env) wow-admin $repo --perms administration=write,contents=read,actions=read"
 }
 TOK=$(sh "$here/token-check.sh" token "$tokfile" 2>/dev/null) && [ -n "$TOK" ] || stop_token "token file"
 GH_TOKEN=$TOK gh api --hostname github.com --paginate installation/repositories \
@@ -566,6 +566,6 @@ fi
 row 'audit log: default branch' 'by hand' "after the final revoke, search the org audit log web UI for: action:repo.update_default_branch repo:$repo, from $since to the time of the search"
 row 'audit log: rename' 'by hand' "after the final revoke, search the org audit log web UI org-wide for: action:repo.rename, from $since to the time of the search (a rename, a default-branch change and a rename back may not match a repo: filter)"
 
-echo "wow-readback: done; revoke the admin token now: wow-admin $repo --revoke" >&2
+echo "wow-readback: done; revoke the admin token now: $(home_env) wow-admin $repo --revoke" >&2
 [ "$anyfail" -eq 0 ] || exit 1
 exit 0
