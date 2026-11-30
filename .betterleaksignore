@@ -1,6 +1,6 @@
 # Reviewed false positives for the org secret scan (secrets / scan). One fingerprint per
-# distinct flagged value, each a hash of the matched value: 13 test-fixture values and one
-# docs false positive (an issue reference), never a real credential.
+# distinct flagged value, each a hash of the matched value: 14 test-fixture values and two
+# docs false positives (an issue reference, a model id), never a real credential.
 
 # plugins/way-of-working/reference/project-schema.md: a docs false positive, an issue reference in prose matched by generic-password
 0edd2bd6e39f38c45c9bf68a6de01a4c97c97bdd58443c2e0eda1f39be999175
@@ -30,3 +30,7 @@ bac4a9ac0b9d989bab9c43ab8ea74b5abf7ea58e65f5a9a129fdfa6ba0a66bf3
 c9ae04ecbe0ecfaab89ffe00811c8091db891595b01503451439f9826ec1ad0a
 # tests/identity-launchers.test.sh: a userinfo-bearing URL with a placeholder password that the test expects to be refused (generic-credential-uri)
 e7bcfbcf08ea825205e5d32c1a86e9f53ae1f8a51732a2a7a2792ead2069b382
+# tests/identity-mint.test.sh, tests/identity-wow.test.sh (history, 71ec283): the fake JWT_TOKEN fixture, its base64-decoded segment as betterleaks 2.0.0-rc.8 reads it (generic-api-key)
+df02c4f164b04eda9dd6dea05f20ad8d59087789124431738faa386c7652edf5
+# docs/proposals/orchestrator-m2-decisions.md (history, 5e3e900): a docs false positive, a Claude model id in prose (generic-api-key)
+09d0ceca06974190cf3cc91ff46a5df72e81eda40b3e203c6cc223e89e06796e
