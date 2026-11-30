@@ -224,6 +224,27 @@ It is written for a repository `<owner>/<repo>`, for example `glunk-works/<repo>
 canonical case, and it needs no reading of this repo's `.devcontainer/`, scripts or config.
 Do the steps in order. It documents the steps and performs none.
 
+**Running a cutover as two sessions.** The driver, in the repo's existing dev container, stages the
+template files and the template PR body under its dev clone's `.git/wow-handoff/` and writes a brief; a
+host Claude session runs the operator steps. They talk through two append-only logs in that folder.
+`<repo>-host.log` is the host's: one status line per step outcome, in exactly this shape and nothing
+else, with no raw output, token or log excerpt:
+
+    <UTC time> <repo> host: step <n> <pass|fail|waiting> - <one clause>
+
+`<repo>-driver.log` is the driver's, one numbered line in exactly this shape, so a reader can spot new ones:
+
+    <n> <UTC time> <repo> driver: <one clause>
+
+Each side reads the other's log with a background watch that filters on the line shape, not when prompted,
+and re-arms it after each line. A driver line only ever prompts the host session to re-read state on GitHub
+or the host; it is never a request to act, and the host session acts only on the maintainer's word in its
+own terminal. The driver treats each host line as a claim it checks on GitHub before relying on it. The
+coordinating host session never runs a tool that mints or reads an admin token; the maintainer runs
+each of them (`wow-admin`, `wow-readback`, `wow-preflight`, `wow-publish`) in Git Bash, and the session reads
+what they print. The `-Clone` folder is `<repo>-dev` and the `-Reference`
+folder is the plain `<repo>` clone.
+
 1. **Confirm the precondition (nothing is performed here).** The
    repo's whole ruleset cutover is done: the cutover's last PR (PR 2 where the two-PR order
    applies) is merged, and the gate's check is pinned (integration 15368) in the repo's checks
@@ -235,14 +256,16 @@ Do the steps in order. It documents the steps and performs none.
    with approvals at 0 a dev-App token could merge a green PR.
 2. **Confirm the reviewer App (the App owner or an org owner; installs nothing).** It was
    installed on the repo before the cutover's PR 1 merged, since from that merge on a gated PR
-   passes only with that App's review (`reference/cutover.md`, *The order*).
+   passes only with that App's review (`reference/cutover.md`, *The order*). The evidence that works is
+   the reviewer App's past reviews on the repo; a maintainer's user token cannot list an installation's repositories (403).
 3. **Bring in the repo's `.devcontainer/` from the shared template (as one PR in
    that repo).** Take it from 603-Identity/devcontainers, with the template's
    `devcontainer-image.yml` workflow (it runs `verify / verify`). It replaces any existing
    `.devcontainer/` whole: its devcontainer Features and a `remoteUser` other than `app` go with
    it (`WB-D42`, *Per repo*). It carries a workflow file, so it is pushed and approved as
    `reference/cutover.md` (*The approval side*) requires for a workflow PR, never pushed by the
-   dev App. It merges under the repo's own gate before the repo's first start of day, since the
+   dev App. It is published, and opened as the admin App, with `wow-publish` once #1842 lands, and a
+   cutover's step 3 waits for it. It merges under the repo's own gate before the repo's first start of day, since the
    driver launcher compares the clone's `.devcontainer/` with the committed copy. The per-repo
    values, as the template's header lists them, are:
    - the token mount source `tokens/<owner>/<repo>` under the default identity directory (which
@@ -253,21 +276,32 @@ Do the steps in order. It documents the steps and performs none.
    - an optional loopback-only `appPort`.
 
    Nothing else differs from the template.
+
+   After it merges, make `verify / verify` a required check: in the repo's checks ruleset first, pinned
+   to the Actions integration like the other checks, then in the project file, both the checks entry's
+   `required_checks` in `rulesets` and the legacy `ruleset.required_checks`, kept in step (`reference/cutover.md`,
+   *The order*), by PR. Set the merge methods the project file's `merge_methods` declares. These are admin
+   changes made by the maintainer, and the read-back in `reference/cutover.md` covers that window.
 4. **Add the repo to the broker (the operator, on the host), only after step 1.** Add it, or replace any
    bare entry for it, as an `owner/name` entry, in GitHub's canonical case, to the identity home's `broker.json` and
    `review-poll.json`, never a bare name: the broker and a `wow-admin` mint refuse a bare entry, and only an `owner/name` entry makes the broker write
    `tokens/<owner>/<repo>`, the directory the template mounts at `/run/wow`. Then rerun
    `install-host-tools.ps1` through `register-broker-task.ps1`, from a claude-workbench clone no
    container opens, at origin's `main` (it stops the broker task around the swap). That creates
-   `tokens/<owner>/<repo>`. Its cross-check must print no warning (except, in the default home, the line naming
+   `tokens/<owner>/<repo>`. Its cross-check must print no warning (except the warning for a review-only repo, one in
+   `review-poll.json` and not in `broker.json`, which is expected, and, in the default home, the line naming
    the owner directory of a second org's home that holds a valid `tokens-root` file and a readable `broker.json` naming that owner but is not beside the default home
    (beside: in the same parent folder, not a link), see *A second org's home*), and
    `broker.log` must show no `config:` line after the edit (a `broker.json` the broker refuses
-   stops every repo's mint, not only the new one). After the reinstall, the first `broker started, installed from commit`
+   stops every repo's mint, not only the new one). From a plain pwsh prompt `register-broker-task.ps1`
+   can report no POSIX sh; pass `-Sh` with the path the existing task recorded (Git's `sh.exe`). A
+   `broker.json` edit takes effect in the running broker before the reinstall.
+   After the reinstall, the first `broker started, installed from commit`
    line in `broker.log` timestamped after the `installed` time on line 2 of `bin\MANIFEST` names the commit on line 1 of
-   that file (the commit the next paragraph checks), and in the ten minutes after that line `broker.log` shows no run of
+   that file (the commit the next paragraph checks), and in the three minutes after that line `broker.log` shows no run of
    `another broker holds broker.lock; exiting` lines about 60 seconds apart by their timestamps, which are UTC: one per
-   tick of the task's every-minute trigger means `conhost.exe` returned early and `IgnoreNew` is not suppressing the ticks.
+   tick of the task's every-minute trigger means `conhost.exe` returned early and `IgnoreNew` is not suppressing the ticks; two such lines are a fail,
+   callable as soon as the second shows.
 
    Check the install clone around the reinstall. In that clone (one no container opens, never the driver's
    `-Clone`), with `main` checked out, run `git pull --ff-only` first: a launcher's fetch there moves
@@ -302,7 +336,12 @@ Do the steps in order. It documents the steps and performs none.
    record are keyed by folder name. One limit for a repo that had a container before: the
    Reference is a fresh second clone no container has ever opened, and the earlier container is
    removed and its per-folder volumes reset first, with the `docker volume rm` command under *The
-   `claude` binary*, since the old home volume can hold a PAT login. Then run:
+   `claude` binary*, since the old home volume can hold a PAT login. An old folder cannot be told from a
+   fresh Reference, so rename the old clone aside and clone fresh. Check the old clone and any VS Code
+   clone-in-volume for local-only work only as *Removing a repo from this host* step 3 says (a throwaway
+   container, the image the folder's container ran, before step 4's `docker rm`), never with host git in that
+   folder. For a host-folder clone, a read-only bind mount of that one folder is the only exception, and
+   every other rule of that step 3 holds. Then run:
    ```powershell
    pwsh -File $env:WOW_HOME\bin\wow-driver.ps1 -Clone <clone> -Reference <second clone>
    ```
@@ -313,14 +352,23 @@ Do the steps in order. It documents the steps and performs none.
    from a `docker exec` shell, the channel check under *Hazards that remain* and the
    agent-socket check under *What it still carries from the template*; and the live-run check
    under *Opening it*, whose `docker inspect` steps run on the host and whose other steps run in
-   that `docker exec` shell.
+   that `docker exec` shell. The new home volume needs a one-time `claude /login`, expected once per
+   checkout (*Claude login*).
 8. **Confirm a review poller covers the repo (the operator, on the host).** When the repo sets `review.ci_gate`,
    its home's poller task is registered (`glunk-wow-review-poll` for the default home, the home's own name for a
    second org's home, step 5 of *A second org's home*) and its `review-poll.json` lists the repo; the entry step 4
    added is picked up on the next tick, with no re-registration. Confirm it on the repo's first gated PR: the home's
    `review-poll.log` names the PR, and its review posts. A PR with a red gate check and no review usually means no
    poller covers its home, or another required check on the head is failing, which the poller skips with the
-   reason in `review-poll.log`.
+   reason in `review-poll.log`. The poller's first gated review counts only if nobody runs `wow-review` on
+   that PR by hand.
+
+After step 7 (a dev-App PR needs the container and its token), one dev-App PR bumps the plugin pin to the
+current release (*Bumping a pinned plugin* in `reference/conventions.md`), declares `lanes` and declares
+`identities.dev_app.commit_route: api`. It must be merged before the repo's first spec, lane or end of day,
+because `wow-lane.ps1` reads `lanes` from the default branch and refuses every mode without it, `-EndDay`
+and `-SpecSweep` included. Without `commit_route: api`, ship takes the git route and lane commits go out
+under the container's git identity, unsigned.
 
 Per identity home, the host side is then:
 
