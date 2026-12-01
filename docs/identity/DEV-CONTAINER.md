@@ -267,8 +267,10 @@ folder is the plain `<repo>` clone.
    `.devcontainer/` whole: its devcontainer Features and a `remoteUser` other than `app` go with
    it (`WB-D42`, *Per repo*). It carries a workflow file, so it is pushed and approved as
    `reference/cutover.md` (*The approval side*) requires for a workflow PR, never pushed by the
-   dev App. It is published, and opened as the admin App, with `wow-publish` once #1842 lands, and a
-   cutover's step 3 waits for it. It merges under the repo's own gate before the repo's first start of day, since the
+   dev App. The driver stages the template files, any deletes and the PR body under the handoff
+   folder with a manifest (the lanes skill's manifest, plus the keys below, `expect` `new`), and the maintainer runs
+   `wow-publish` on the host, which checks the staged files against the template at that tag before the mint and
+   opens the PR as the admin App. It merges under the repo's own gate before the repo's first start of day, since the
    driver launcher compares the clone's `.devcontainer/` with the committed copy. The per-repo
    values, as the template's header lists them, are:
    - the token mount source `tokens/<owner>/<repo>` under the default identity directory (which
@@ -276,9 +278,26 @@ folder is the plain `<repo>` clone.
      canonical case;
    - the `FROM` line: the dev-App flavour, or its tofu variant for a tofu repo, by tag and digest,
      and any root-run extras before the final `USER` line;
-   - an optional loopback-only `appPort`.
+   - an optional loopback-only `appPort`, added in a later PR after the template PR merges.
 
-   Nothing else differs from the template.
+   Nothing else differs from the template. That applies to the template PR: a repo needing an `appPort`, rules beyond the
+   template's `.gitattributes`, a `.devcontainer/` file the template does not ship, or extras that `COPY` such a file adds
+   them in a later PR, after the template PR merges.
+
+   The manifest for `wow-publish` adds these to the lanes skill's manifest:
+   - paths: `.devcontainer/` and `.gitattributes`, besides `.github/`;
+   - delete entries: `path`, `msg`, `old` (the blob sha to remove) and `delete` `true`, with no `src`;
+   - `template`: `ref`, a tag of the template repository that is on its default branch (a branch name or a commit sha never
+     resolves); it is required when any path is outside `.github/`;
+   - `pr`: `title`, `body` (a file in the handoff folder) and `sha256` of it; the PR goes from the branch into the manifest's
+     `base`, and `pr` needs `expect` `new`.
+
+   The check allows two per-repo values: the `FROM` line and the extras after it in the Dockerfile, and the token mount's
+   `OWNER/REPO` in `devcontainer.json`; every other byte equals the template's. A consumer-edited `.github/` file the template ships (a workflow
+   with consumer regions) is refused in the same manifest, so it goes in a separate manifest of `.github/` entries without `template`.
+   A failed or part-done run, one whose PR open or response check failed included, is started again, never finished by
+   hand: the maintainer closes any PR open on the branch and deletes the branch in the browser, then the driver starts
+   again on a new branch with `expect` `new` and the same `pr` block, re-reading each `old` when the base moved.
 
    After it merges, make `verify / verify` a required check: in the repo's checks ruleset first, pinned
    to the Actions integration like the other checks, then in the project file, both the checks entry's

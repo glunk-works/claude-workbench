@@ -1,14 +1,15 @@
 #!/bin/sh
-# Host command: publish prepared .github/ files as the admin App, one contents-API PUT per file (WB-D24, #1681).
+# Host command: publish prepared files as the admin App, one contents-API PUT or DELETE per entry, and optionally open the PR (WB-D24, #1681, #1842).
 #
 #   wow-publish <owner/name> <handoff-dir> <N>
 #
-# A change the dev App cannot push (in practice a file under .github/workflows/) is published from the host by the
-# admin App: snapshot the handoff files, check them against a manifest, mint through wow-admin with exactly
-# contents=write, pull_requests=write and workflows=write, PUT each file, print the compare, and revoke through
-# wow-admin --revoke on every exit after a mint. It runs nothing from the change and reads no issue or PR text.
+# A change the dev App cannot push (in practice a file under .github/workflows/, or a cutover's .devcontainer/ template PR) is
+# published from the host by the admin App: snapshot the handoff files, check them against a manifest, mint through wow-admin with
+# exactly contents=write, pull_requests=write and workflows=write, PUT or DELETE each entry, print the compare, open the PR when the
+# manifest asks, and revoke through wow-admin --revoke on every exit after a mint. It runs nothing from the change and prints no
+# issue or PR text, and keeps only the number, head ref and base ref of the PR it opens.
 # Run it by its path or through PATH (a slash-less $0 exits 2, as for wow-admin), from the installed bin/, where it
-# finds wow-common.sh, wow-admin, token-check.sh and gh-identity.sh beside itself. Toolset: POSIX sh, jq, openssl, gh, plus what
+# finds wow-common.sh, wow-admin, token-check.sh and gh-identity.sh beside itself. Toolset: POSIX sh, jq, openssl, gh, cmp, awk, grep, sed, head, tail, wc, tr, plus what
 # wow-admin and token-check.sh need. $WOW_HOME is honoured as wow-admin does; the admin token is always that home's
 # own admin/<owner>/<name>/admin-token, whether or not the home holds a tokens-root file. $WOW_TTY names the
 # terminal the confirmation is read from (default /dev/tty). Exit 0 on success, 1 on any refusal or failure, 2 on
@@ -16,35 +17,48 @@
 #
 # <N> is a plain decimal task number; the manifest is <handoff-dir>/<N>-manifest.json, found by the tool itself.
 #
-# Manifest: one JSON object with exactly the keys branch, base, expect and files.
+# Manifest: one JSON object with exactly the keys branch, base, expect and files, and optionally template and pr.
 #   branch, base  letters, digits, . _ - and /; not starting with - or /, not ending with /, no .. and no //;
 #                 different from each other. A branch equal to the repository's default branch is refused.
 #   expect        the word new (cut branch from base), or a 40-character lowercase hex commit: the head the
 #                 existing branch must have (for example an open lane PR's head).
-#   files         a non-empty array of objects with exactly the keys src, path, sha256, msg and optionally old and mode:
+#   files         a non-empty array of entries. An entry with the key delete is a delete entry; any other entry is a file entry.
+#     file entry  exactly the keys src, path, sha256, msg and optionally old and mode:
 #     src         a bare file name in the handoff directory (letters, digits, . _ -; not starting with . or -)
-#     path        the repository path: starts with .github/, the rest letters, digits, . _ - and /, no empty, . or .. segment
+#     path        the repository path: .github/ or .devcontainer/ plus the rest (letters, digits, . _ - and /, no empty, . or ..
+#                 segment), or exactly .gitattributes
 #     sha256      64 lowercase hex characters
 #     msg         the commit message: one line of 1 to 200 characters, no control character
 #     old         the 40-character lowercase hex blob sha of the file on the branch being replaced; null or absent for a new file
 #     mode        the string 100644 (default) or 100755. A new file is always created as 100644, so a 100755 entry
 #                 with no old is refused; on an update the mode is the manifest's claim and is not checked against the branch.
+#     delete entry  exactly the keys path, msg, old and delete: path and msg as above, delete the JSON value true, old required
+#                 and 40 lowercase hex (the blob sha the entry expects to remove). It has no src: nothing is copied or hashed for it.
+#   template      an object with exactly the key ref: a tag name of letters, digits and . _ -, not starting with - or . . A manifest with
+#                 any entry whose path is outside .github/ must carry template; a manifest of .github/ entries only may.
+#   pr            an object with exactly the keys title (as msg), body (a bare file name in the handoff directory, as src) and sha256
+#                 (of that file). Allowed only with expect new. The PR is opened from the branch into base.
 #   No two entries share a path. A refusal names the failing key by its position (files[2].src) and the rule it
 #   broke, and never prints a value that failed its pattern.
 #
 # Order of work, stopping at the first failure:
 #   1. Snapshot the manifest: a private $WOW_HOME/.publish.XXXXXX directory (umask 077) with a files/ subdirectory; the
 #      manifest is copied in with cp -P and refused unless the copy is a regular file, not a link.
-#   2. Check the manifest copy. Only then copy each src with cp -P into files/, refused unless each copy is a regular file,
+#   2. Check the manifest copy. Only then copy each src and the pr body with cp -P into files/, refused unless each copy is a regular file,
 #      not a link. Every later step reads only the snapshot, never the handoff directory again (it sits in a clone a
 #      container can write); the tool's own working files live outside files/.
-#   3. Check each copy's SHA-256 against sha256, and refuse a 100755 entry with no old. No token exists yet, and none
-#      of the refusals in steps 1 to 3 calls wow-admin or gh.
-#   4. Confirm: print the repository, branch, base, expect, the snapshot directory and, per file, one line (path, new or
-#      update, mode, size in bytes, sha256) and one naming the snapshot copy to read, marking every path not ending in .md with "read before publishing", then ask
+#   3. Check each copy's SHA-256 against sha256, and refuse a 100755 entry with no old. Then, only when template is present, check
+#      the staged files against the template repository's own files at the tag (see The template check). No token exists yet, and
+#      no refusal in steps 1 to 3 calls wow-admin, and none calls gh except the template reads, which are made as the
+#      maintainer's own gh login when the manifest carries template.
+#   4. Confirm: print the repository, branch, base, expect, the snapshot directory and, per entry, one line (path, new or
+#      update, mode, size in bytes, sha256; for a delete entry: path, delete and the old sha) and, per file entry, one naming the snapshot copy to read, marking every path not ending in .md with "read before publishing";
+#      with template, the template repository, the ref, the resolved commit and one line per path that matched the template;
+#      with pr, that the admin App will open a pull request from the branch into the base, the manifest copy to read for the title and
+#      the snapshot copy of the body to read (their text is never printed). Then ask
 #      "publish these files as the admin App? [y/N]" on $WOW_TTY. Anything but y exits 1 with nothing minted.
 #   5. Mint: wow-admin <owner/name> --perms contents=write,pull_requests=write,workflows=write. A non-zero exit stops
-#      with exit 1 and no revoke (no token was written by this run). From a zero exit on, the revoke in step 10 is armed.
+#      with exit 1 and no revoke (no token was written by this run). From a zero exit on, the revoke in step 11 is armed.
 #      Exactly one stdout line must start with "granted: " and equal
 #      "granted: permissions contents=write,metadata=read,pull_requests=write,workflows=write repositories <name>" or the
 #      same without "metadata=read,"; anything else refuses. A signal (INT, TERM, HUP, PIPE) during the mint is held
@@ -59,26 +73,60 @@
 #   7. Branch: refuse a branch equal to the default branch. For expect new, read the base's head, refuse when the branch
 #      exists (only a 404 on the ref read means absent) and create it at that head with one refs POST. Otherwise read the
 #      branch's head and refuse unless it equals expect. That check is also how a half-published branch resumes: a re-run
-#      whose expect is the head a failed run reported, listing only the files not yet published. The contents API takes no
-#      expected head, so a push between this check and a PUT is caught only after that PUT lands (step 8).
-#   8. Publish: per file in manifest order, one PUT to the contents API with message, branch, content (base64) and, when old
-#      is set, sha. Every body goes over stdin (gh api --input -); the base64 is written to a file in the snapshot
-#      directory and never appears on a command line. A PUT is verified when gh exits 0 and the response's commit has a
-#      40-hex sha and exactly one parent equal to the previous head. A failure stops the run, prints the files verified so
-#      far and the last head this run verified (never a head read again from GitHub), and still revokes. A PUT that
-#      answered but failed the parent check did commit: the output names that file and commit as landed on a branch that
+#      whose expect is the head a failed run reported, listing only the files not yet published (a manifest with pr is never
+#      resumed, see Limits). The contents API takes no
+#      expected head, so a push between this check and a write is caught only after that write lands (step 8).
+#   8. Publish: per entry in manifest order, one PUT to the contents API with message, branch, content (base64) and, when old
+#      is set, sha, or for a delete entry one DELETE with message, branch and sha (the old value). Every body goes over stdin (gh api --input -); the base64 is written to a file in the snapshot
+#      directory and never appears on a command line. A write is verified when gh exits 0 and the response's commit has a
+#      40-hex sha and exactly one parent equal to the previous head. A failure stops the run, prints the entries verified so
+#      far and the last head this run verified (never a head read again from GitHub), and still revokes. A write that
+#      answered but failed the parent check did commit: the output names that path and commit as landed on a branch that
 #      moved under the run. A signal (INT, TERM, HUP, PIPE) after the head is known prints, on stderr, that the run was
-#      stopped by a signal and that the last verified head may lag a PUT GitHub accepted just before it, then the same
+#      stopped by a signal and that the last verified head may lag a write GitHub accepted just before it, then the same
 #      report on stdout; before the head is known it prints neither. The PIPE handling applies only when PIPE is not
 #      ignored on entry (a shell cannot trap a signal ignored on entry): when it is, a failed write ends the run
 #      without the cause line, and cleanup still runs the revoke.
 #   9. Compare: print the number of commits ahead, each commit's sha and each changed file's name through jq @json,
-#      never a commit message. A failed read exits 1 after the revoke.
-#  10. Revoke: on every exit after a zero mint exit (INT, TERM, HUP and PIPE included) run wow-admin <owner/name> --revoke once,
+#      never a commit message. A failed read exits 1 after the revoke. On success it ends with
+#      "published <count> files onto <branch>; head <sha>", delete entries counted among the files.
+#  10. Pull request, only when pr is present: POST one PR (title, head the branch, base the manifest's base, body the snapshot copy's text)
+#      with its body over stdin, keep from the response only its number, head ref and base ref, and print only "opened pull request #<number>"
+#      when the number is a positive integer and the head ref and base ref equal the branch and the base. A POST that failed, or answered but
+#      failed that check, exits 1 after the revoke, saying the files were published, no pull request was confirmed and one may be open, and to
+#      check the repository's pull requests in the browser; a failed POST and a failed check each say which of the two happened.
+#  11. Revoke: on every exit after a zero mint exit (INT, TERM, HUP and PIPE included) run wow-admin <owner/name> --revoke once,
 #      show its output (written to a file in the snapshot directory first, so a reader that has gone away cannot cut the
 #      revoke short, then printed) and print "revoke: ok" or "revoke: failed (exit <code>)"; a failed revoke makes the exit 1. The
 #      snapshot directory, with its GH_CONFIG_DIR, is removed on every exit.
-# On success the last line before the revoke is "published <count> files onto <branch>; head <sha>".
+# On success the last line before the revoke is "published <count> files onto <branch>; head <sha>"; with pr, the line "opened pull request #<number>" follows it.
+#
+# The template check (step 3, only with template): the template repository is the constant 603-Identity/devcontainers, its files under
+# template/ (template/.devcontainer/Dockerfile is the template's copy of .devcontainer/Dockerfile). The reads are GETs with the
+# maintainer's own gh login, each to a file first; the only manifest-derived part of a URL is the checked ref. The ref must be a tag
+# (lightweight, or annotated and read once) whose commit is on the template's default branch (compare ahead or identical); a branch name or a
+# commit sha never resolves. The commit's recursive tree is read once (a truncated tree refuses). A file entry under .devcontainer/ or at
+# .gitattributes needs a blob at template/ plus its path, a delete entry's path must have none, and the tree must hold the template's
+# Dockerfile and devcontainer.json. Each file entry with a template blob is compared with the snapshot copy, never the handoff directory:
+#   .devcontainer/Dockerfile        the template holds exactly one FROM line (matching ^[[:space:]]*FROM[[:space:]] in any case) and a last line
+#                                   USER 1000:1000 after it. The copy holds exactly one FROM line, starts with the template's bytes before its
+#                                   FROM line with its own FROM line (any value) immediately after, then any extras, and ends with a newline and the
+#                                   template's last line. The FROM line and extras are ASCII with no control character but tab and no less-than sign,
+#                                   and the first line before the USER line that is not blank or a comment must not end in a backslash (Docker would
+#                                   continue it into the USER line).
+#   .devcontainer/devcontainer.json the template holds tokens/OWNER/REPO,target=/run/wow exactly once; the copy equals the template with that one string's
+#                                   OWNER/REPO replaced by the target repository's full_name; every other OWNER/REPO stays.
+#   every other compared path       byte for byte.
+# A mismatch refuses with the path and the rule broken, never a file's content, before any mint.
+#
+# Limits: the template check is only as strong as who can create tags on the template repository's default branch, and the confirmation shows the ref and commit
+# so the maintainer can catch an older tag. A consumer-edited .github/ file the template ships (a workflow with consumer regions) is refused under template, so it
+# goes in a separate manifest of .github/ entries without template. A .gitattributes with rules beyond the template's, a devcontainer.json with an appPort, an
+# edited comment before the Dockerfile's FROM line, and a .devcontainer/ file the template does not ship are refused. A run whose manifest carries pr that
+# published every entry but opened no PR, whose PR open or response check failed, or that stopped part way, is started again rather than resumed (step 7's
+# resume of a half-published branch stays for a manifest without pr): a PR the maintainer opened would have the only code owner as its author, who then cannot
+# approve it (the plugin's reference/cutover.md), so the maintainer closes any PR open on the branch and deletes the branch in the browser, then the driver writes
+# the manifest again with a new branch, expect new and the same pr block, re-reading each old when the base moved.
 set -eu
 set -f
 prog=wow-publish
@@ -155,7 +203,7 @@ onsig() {
   sigged=1
   trap '' PIPE
   if [ -n "$head" ]; then
-    echo "wow-publish: stopped by a signal; the last verified head may lag a PUT GitHub accepted just before it" >&4
+    echo "wow-publish: stopped by a signal; the last verified head may lag a write GitHub accepted just before it" >&4
     report >&3
   fi
   exit 1
@@ -182,30 +230,63 @@ err=$(jq -r '
   def refok: isstr and test("\\A[A-Za-z0-9._/-]+\\z") and (test("\\A[-/]") | not) and (test("/\\z") | not)
              and (contains("..") | not) and (contains("//") | not);
   def hex($n): isstr and test("\\A[0-9a-f]{\($n)}\\z");
+  def pathok: isstr and ((test("\\A\\.(github|devcontainer)/[A-Za-z0-9._/-]+\\z") and (split("/") | all(.[]; . != "" and . != "." and . != "..")))
+                         or . == ".gitattributes");
+  def msgok: isstr and (length >= 1 and length <= 200) and (explode | any(. < 32 or (. >= 127 and . <= 159)) | not);
+  def srcok: isstr and test("\\A[A-Za-z0-9_][A-Za-z0-9._-]*\\z");
+  def pathmsg($p): "\($p): must be under .github/ or .devcontainer/ (letters, digits, . _ - and / with no empty, . or .. segment) or exactly .gitattributes";
   def fileerrs($i):
     .files[$i] as $f
     | if ($f | type) != "object" then ["files[\($i)]: must be an object"]
+      elif ($f | has("delete")) then
+        ( (["path","msg","old","delete"] - ($f | keys) | map("files[\($i)]: the key \(.) is missing"))
+        + (if (($f | keys) - ["path","msg","old","delete"]) | length > 0
+             then ["files[\($i)]: a delete entry has a key other than path, msg, old, delete"] else [] end)
+        + (if ($f | has("path")) and (($f.path | pathok) | not) then [pathmsg("files[\($i)].path")] else [] end)
+        + (if ($f | has("msg")) and (($f.msg | msgok) | not)
+             then ["files[\($i)].msg: must be one line of 1 to 200 characters with no control character"] else [] end)
+        + (if ($f | has("old")) and (($f.old | hex(40)) | not)
+             then ["files[\($i)].old: a delete entry needs a 40-character lowercase hex sha"] else [] end)
+        + (if $f.delete != true then ["files[\($i)].delete: must be the JSON value true"] else [] end)
+        )
       else
         ( (["src","path","sha256","msg"] - ($f | keys) | map("files[\($i)]: the key \(.) is missing"))
         + (if (($f | keys) - ["src","path","sha256","msg","old","mode"]) | length > 0
              then ["files[\($i)]: has a key other than src, path, sha256, msg, old, mode"] else [] end)
-        + (if ($f | has("src")) and (($f.src | isstr and test("\\A[A-Za-z0-9_][A-Za-z0-9._-]*\\z")) | not)
+        + (if ($f | has("src")) and (($f.src | srcok) | not)
              then ["files[\($i)].src: must be a bare file name of letters, digits, . _ - not starting with . or -"] else [] end)
-        + (if ($f | has("path")) and (($f.path | isstr and test("\\A\\.github/[A-Za-z0-9._/-]+\\z") and (split("/") | all(.[]; . != "" and . != "." and . != ".."))) | not)
-             then ["files[\($i)].path: must start with .github/ and use only letters, digits, . _ - and / with no empty, . or .. segment"] else [] end)
+        + (if ($f | has("path")) and (($f.path | pathok) | not) then [pathmsg("files[\($i)].path")] else [] end)
         + (if ($f | has("sha256")) and (($f.sha256 | hex(64)) | not)
              then ["files[\($i)].sha256: must be 64 lowercase hex characters"] else [] end)
-        + (if ($f | has("msg")) and (($f.msg | isstr and (length >= 1 and length <= 200) and (explode | any(. < 32 or (. >= 127 and . <= 159)) | not)) | not)
+        + (if ($f | has("msg")) and (($f.msg | msgok) | not)
              then ["files[\($i)].msg: must be one line of 1 to 200 characters with no control character"] else [] end)
         + (if ($f | has("old")) and $f.old != null and (($f.old | hex(40)) | not)
              then ["files[\($i)].old: must be null or a 40-character lowercase hex sha"] else [] end)
         + (if ($f | has("mode")) and ($f.mode != "100644" and $f.mode != "100755")
              then ["files[\($i)].mode: must be 100644 or 100755"] else [] end)
       ) end;
+  def tplerrs:
+    if (.template | type) != "object" then ["template: must be an object"]
+    elif (.template | keys) != ["ref"] then ["template: must have exactly the key ref"]
+    elif ((.template.ref | isstr and test("\\A[A-Za-z0-9_][A-Za-z0-9._-]*\\z")) | not)
+      then ["template.ref: must be a tag name of letters, digits, . _ - not starting with - or ."]
+    else [] end;
+  def prerrs:
+    if (.pr | type) != "object" then ["pr: must be an object"]
+    else
+      ( (["title","body","sha256"] - (.pr | keys) | map("pr: the key \(.) is missing"))
+      + (if ((.pr | keys) - ["title","body","sha256"]) | length > 0 then ["pr: has a key other than title, body, sha256"] else [] end)
+      + (if (.pr | has("title")) and ((.pr.title | msgok) | not)
+           then ["pr.title: must be one line of 1 to 200 characters with no control character"] else [] end)
+      + (if (.pr | has("body")) and ((.pr.body | srcok) | not)
+           then ["pr.body: must be a bare file name of letters, digits, . _ - not starting with . or -"] else [] end)
+      + (if (.pr | has("sha256")) and ((.pr.sha256 | hex(64)) | not) then ["pr.sha256: must be 64 lowercase hex characters"] else [] end)
+      + (if .expect != "new" then ["pr: allowed only with expect new"] else [] end)
+      ) end;
   if type != "object" then ["manifest: must be one JSON object"]
   else
     ( (["branch","base","expect","files"] - keys | map("manifest: the key \(.) is missing"))
-    + (if (keys - ["branch","base","expect","files"]) | length > 0 then ["manifest: has a key other than branch, base, expect, files"] else [] end)
+    + (if (keys - ["branch","base","expect","files","template","pr"]) | length > 0 then ["manifest: has a key other than branch, base, expect, files, template, pr"] else [] end)
     + (if has("branch") and ((.branch | refok) | not) then ["branch: must use only letters, digits, . _ - and /, not start with - or /, not end with /, hold no .. or //"] else [] end)
     + (if has("base") and ((.base | refok) | not) then ["base: must use only letters, digits, . _ - and /, not start with - or /, not end with /, hold no .. or //"] else [] end)
     + (if (.branch | isstr) and .branch == .base then ["branch: must differ from base"] else [] end)
@@ -213,37 +294,171 @@ err=$(jq -r '
     + (if has("files") and ((.files | type) != "array" or (.files | length) == 0) then ["files: must be a non-empty array"] else [] end)
     + (if (.files | type) == "array" then [range(0; .files | length) as $i | fileerrs($i)[]] else [] end)
     + (if (.files | type) == "array" and ([.files[] | select(type == "object") | .path | select(isstr)] | (length != (unique | length))) then ["files: two entries share a path"] else [] end)
+    + (if has("template") then tplerrs else [] end)
+    + (if has("pr") then prerrs else [] end)
+    + (if (.files | type) == "array" and (has("template") | not)
+          and ([.files[] | select(type == "object") | .path | select(isstr) | select(startswith(".github/") | not)] | length > 0)
+        then ["template: required when an entry path is outside .github/"] else [] end)
     ) end
   | first // empty' "$man" 2>/dev/null) || die "manifest: could not be checked"
 [ -z "$err" ] || die "manifest: $err"
 
 branch=$(jq -r .branch "$man") base=$(jq -r .base "$man") expect=$(jq -r .expect "$man") count=$(jq -r '.files | length' "$man")
 case "$count" in '' | *[!0-9]*) die "manifest: files could not be counted" ;; esac
+hastpl=$(jq -r 'has("template")' "$man") haspr=$(jq -r 'has("pr")' "$man")
+hex40() { case "$1" in *[!0-9a-f]* | '') return 1 ;; esac; [ "${#1}" -eq 40 ]; }
+# isdel <index>: the entry is a delete entry (it has the key delete)
+isdel() { [ "$(jq -r --argjson i "$1" '.files[$i] | has("delete")' "$man")" = true ]; }
 
 i=0
 while [ "$i" -lt "$count" ]; do
-  src=$(jq -r --argjson i "$i" '.files[$i].src' "$man")
-  [ -f "$hand/$src" ] && [ ! -L "$hand/$src" ] || die "files[$i].src: absent from the handoff directory or not a regular file"
-  cp -P -- "$hand/$src" "$T/files/$src" 2>/dev/null || die "files[$i].src: cannot be copied"
-  [ -f "$T/files/$src" ] && [ ! -L "$T/files/$src" ] || die "files[$i].src: the copy is not a regular file"
+  if ! isdel "$i"; then
+    src=$(jq -r --argjson i "$i" '.files[$i].src' "$man")
+    [ -f "$hand/$src" ] && [ ! -L "$hand/$src" ] || die "files[$i].src: absent from the handoff directory or not a regular file"
+    cp -P -- "$hand/$src" "$T/files/$src" 2>/dev/null || die "files[$i].src: cannot be copied"
+    [ -f "$T/files/$src" ] && [ ! -L "$T/files/$src" ] || die "files[$i].src: the copy is not a regular file"
+  fi
   i=$((i + 1))
 done
+if [ "$haspr" = true ]; then
+  prbody=$(jq -r .pr.body "$man")
+  [ -f "$hand/$prbody" ] && [ ! -L "$hand/$prbody" ] || die "pr.body: absent from the handoff directory or not a regular file"
+  cp -P -- "$hand/$prbody" "$T/files/$prbody" 2>/dev/null || die "pr.body: cannot be copied"
+  [ -f "$T/files/$prbody" ] && [ ! -L "$T/files/$prbody" ] || die "pr.body: the copy is not a regular file"
+fi
 
 # --- 3. check the files ------------------------------------------------------------------------
 i=0
 while [ "$i" -lt "$count" ]; do
-  src=$(jq -r --argjson i "$i" '.files[$i].src' "$man")
-  want=$(jq -r --argjson i "$i" '.files[$i].sha256' "$man")
-  openssl dgst -sha256 -r "$T/files/$src" >"$T/w/dg" 2>/dev/null || die "files[$i].sha256: cannot compute the file's SHA-256"
-  got=$(cut -d ' ' -f 1 "$T/w/dg" | tr -d '\r')
-  [ "$got" = "$want" ] || die "files[$i].sha256: does not match the file's SHA-256"
-  mode=$(jq -r --argjson i "$i" '.files[$i].mode // "100644"' "$man")
-  old=$(jq -r --argjson i "$i" '.files[$i].old // empty' "$man")
-  if [ "$mode" = 100755 ] && [ -z "$old" ]; then
-    die "files[$i].mode: a contents PUT creates a new file as 100644, so a new 100755 file is refused"
+  if ! isdel "$i"; then
+    src=$(jq -r --argjson i "$i" '.files[$i].src' "$man")
+    want=$(jq -r --argjson i "$i" '.files[$i].sha256' "$man")
+    openssl dgst -sha256 -r "$T/files/$src" >"$T/w/dg" 2>/dev/null || die "files[$i].sha256: cannot compute the file's SHA-256"
+    got=$(cut -d ' ' -f 1 "$T/w/dg" | tr -d '\r')
+    [ "$got" = "$want" ] || die "files[$i].sha256: does not match the file's SHA-256"
+    mode=$(jq -r --argjson i "$i" '.files[$i].mode // "100644"' "$man")
+    old=$(jq -r --argjson i "$i" '.files[$i].old // empty' "$man")
+    if [ "$mode" = 100755 ] && [ -z "$old" ]; then
+      die "files[$i].mode: a contents PUT creates a new file as 100644, so a new 100755 file is refused"
+    fi
   fi
   i=$((i + 1))
 done
+if [ "$haspr" = true ]; then
+  openssl dgst -sha256 -r "$T/files/$prbody" >"$T/w/dg" 2>/dev/null || die "pr.sha256: cannot compute the file's SHA-256"
+  got=$(cut -d ' ' -f 1 "$T/w/dg" | tr -d '\r')
+  [ "$got" = "$(jq -r .pr.sha256 "$man")" ] || die "pr.sha256: does not match the body file's SHA-256"
+fi
+
+# The template check: the staged files against the template repository's own files at the pinned tag. Every read is a GET with
+# the maintainer's own gh login (no admin token exists yet), to a file first, and no mint happens before it passes.
+tplrepo=603-Identity/devcontainers
+tplref= tplcommit= matched=
+# ghm <outfile> <gh api args...>: one read as the maintainer, stdout to the file so a failed call is never masked by a pipe
+ghm() { _f=$1; shift; gh api --hostname github.com "$@" >"$_f" 2>/dev/null </dev/null; }
+from_re='^[[:space:]]*FROM[[:space:]]'
+# chk_dockerfile <template copy> <staged copy> <index>
+chk_dockerfile() {
+  _t=$1 _x=$2 _i=$3
+  _nf=$(grep -a -i -c -E "$from_re" "$_t" || true)
+  [ "$_nf" = 1 ] || die "files[$_i].path: the template's Dockerfile does not hold exactly one FROM line"
+  _tf=$(grep -a -i -n -E "$from_re" "$_t" | cut -d : -f 1)
+  _tl=$(awk 'END { print NR }' "$_t")
+  [ "$(tail -n 1 "$_t")" = "USER 1000:1000" ] && [ "$_tl" -gt "$_tf" ] || die "files[$_i].path: the template's Dockerfile does not end with a USER 1000:1000 line after its FROM line"
+  _xn=$(grep -a -i -c -E "$from_re" "$_x" || true)
+  [ "$_xn" = 1 ] || die "files[$_i].path: the copy must hold exactly one FROM line"
+  _xf=$(grep -a -i -n -E "$from_re" "$_x" | cut -d : -f 1)
+  [ "$_xf" = "$_tf" ] || die "files[$_i].path: the copy's FROM line is not where the template's is"
+  head -n $((_tf - 1)) "$_t" >"$T/w/tp"
+  _pre=$(wc -c <"$T/w/tp" | tr -d ' ')
+  head -c "$_pre" "$_x" >"$T/w/xp"
+  cmp -s "$T/w/tp" "$T/w/xp" || die "files[$_i].path: the copy differs from the template before the FROM line"
+  tail -n 1 "$_t" >"$T/w/ts"
+  _s=$(wc -c <"$T/w/ts" | tr -d ' ')
+  { printf '\n'; cat "$T/w/ts"; } >"$T/w/tsx"
+  _size=$(wc -c <"$_x" | tr -d ' ')
+  [ "$_size" -ge $((_s + 1)) ] || die "files[$_i].path: the copy does not end with a newline and the template's last line"
+  tail -c $((_s + 1)) "$_x" >"$T/w/xs"
+  cmp -s "$T/w/tsx" "$T/w/xs" || die "files[$_i].path: the copy does not end with a newline and the template's last line"
+  _fl=$(sed -n "${_tf}p" "$_x" | wc -c | tr -d ' ')
+  _end=$((_size - _s - 1))
+  [ "$_end" -ge $((_pre + _fl - 1)) ] || die "files[$_i].path: the copy's last line overlaps its FROM line"
+  tail -c +$((_pre + 1)) "$_x" >"$T/w/xt"
+  head -c $((_end - _pre)) "$T/w/xt" >"$T/w/xr"
+  _bad=$(tr -d '\n' <"$T/w/xr" | LC_ALL=C tr -d '\t\040-\176' | wc -c | tr -d ' ')
+  [ "$_bad" = 0 ] || die "files[$_i].path: the FROM line or the extras hold a control character other than tab, or a non-ASCII byte"
+  if grep -a -q '<' "$T/w/xr"; then die "files[$_i].path: the FROM line or the extras hold a less-than sign"; fi
+  LC_ALL=C awk '{ if ($0 !~ /^[ \t]*$/ && $0 !~ /^[ \t]*#/) last = $0 } END { if (last ~ /\\[ \t]*$/) exit 1 }' "$T/w/xr" \
+    || die "files[$_i].path: the line before the final USER line ends in a backslash, which would continue it"
+}
+# chk_devcontainer <template copy> <staged copy> <index>
+chk_devcontainer() {
+  _t=$1 _x=$2 _i=$3
+  _mnt='tokens/OWNER/REPO,target=/run/wow'
+  _c=$(grep -a -o -F "$_mnt" "$_t" | wc -l | tr -d ' ')
+  [ "$_c" = 1 ] || die "files[$_i].path: the template's devcontainer.json must hold the token mount string exactly once"
+  ghm "$T/w/t.full" "repos/$arg" || die "template: cannot read the repository's full_name"
+  _fn=$(jq -r '.full_name // ""' "$T/w/t.full" 2>/dev/null) || _fn=
+  case "$_fn" in '' | *[!A-Za-z0-9._/-]* | */*/* | /* | */) die "template: the repository's full_name is not in the expected shape" ;; */*) ;; *) die "template: the repository's full_name is not in the expected shape" ;; esac
+  sed "s|$_mnt|tokens/$_fn,target=/run/wow|" "$_t" >"$T/w/dx" || die "files[$_i].path: cannot build the expected devcontainer.json"
+  cmp -s "$T/w/dx" "$_x" || die "files[$_i].path: the copy differs from the template apart from the token mount's repository"
+}
+if [ "$hastpl" = true ]; then
+  unset GH_HOST GH_ENTERPRISE_TOKEN GITHUB_TOKEN
+  tplref=$(jq -r .template.ref "$man")
+  ghm "$T/w/t.ref" "repos/$tplrepo/git/ref/tags/$tplref" || die "template: cannot read the tag $tplref"
+  [ "$(jq -r '.ref // ""' "$T/w/t.ref" 2>/dev/null)" = "refs/tags/$tplref" ] || die "template: the tag answer names another ref"
+  otype=$(jq -r '.object.type // ""' "$T/w/t.ref" 2>/dev/null) || otype=
+  osha=$(jq -r '.object.sha // ""' "$T/w/t.ref" 2>/dev/null) || osha=
+  case "$otype" in
+    commit) tplcommit=$osha ;;
+    tag)
+      hex40 "$osha" || die "template: the tag's object sha is not 40 hex"
+      ghm "$T/w/t.tag" "repos/$tplrepo/git/tags/$osha" || die "template: cannot read the annotated tag object"
+      [ "$(jq -r '.object.type // ""' "$T/w/t.tag" 2>/dev/null)" = commit ] || die "template: the annotated tag does not point at a commit"
+      tplcommit=$(jq -r '.object.sha // ""' "$T/w/t.tag" 2>/dev/null) || tplcommit= ;;
+    *) die "template: the tag does not point at a commit" ;;
+  esac
+  hex40 "$tplcommit" || die "template: the tag's commit sha is not 40 hex"
+  ghm "$T/w/t.repo" "repos/$tplrepo" || die "template: cannot read the template repository's default branch"
+  tdef=$(jq -r '.default_branch // ""' "$T/w/t.repo" 2>/dev/null) || tdef=
+  case "$tdef" in '' | *[!A-Za-z0-9._/-]* | -* | /*) die "template: the template repository's default branch is not in the expected shape" ;; esac
+  ghm "$T/w/t.cmp" "repos/$tplrepo/compare/$tplcommit...$tdef" || die "template: cannot read the compare of the tag's commit and the default branch"
+  tst=$(jq -r '.status // ""' "$T/w/t.cmp" 2>/dev/null) || tst=
+  case "$tst" in ahead | identical) ;; *) die "template: the tag's commit is not on the template repository's default branch" ;; esac
+  ghm "$T/w/t.tree" "repos/$tplrepo/git/trees/$tplcommit?recursive=1" || die "template: cannot read the template's tree"
+  [ "$(jq -r '.truncated' "$T/w/t.tree" 2>/dev/null)" = false ] || die "template: the template's tree is truncated or unreadable"
+  [ "$(jq -r '.tree | type' "$T/w/t.tree" 2>/dev/null)" = array ] || die "template: the template's tree is not in the expected shape"
+  # blobsha <path>: the blob sha of template/<path> in the tree, empty when there is none
+  blobsha() { jq -r --arg p "template/$1" '[.tree[] | select(.type == "blob" and .path == $p) | .sha] | first // empty' "$T/w/t.tree"; }
+  [ -n "$(blobsha .devcontainer/Dockerfile)" ] || die "template: the tree has no template Dockerfile"
+  [ -n "$(blobsha .devcontainer/devcontainer.json)" ] || die "template: the tree has no template devcontainer.json"
+  i=0
+  while [ "$i" -lt "$count" ]; do
+    path=$(jq -r --argjson i "$i" '.files[$i].path' "$man")
+    bs=$(blobsha "$path") || die "template: the tree is not in the expected shape"
+    if isdel "$i"; then
+      [ -z "$bs" ] || die "files[$i].path: a delete entry names a file the template ships"
+    else
+      case "$path" in
+        .github/*) ;;
+        *) [ -n "$bs" ] || die "files[$i].path: the template does not ship this file" ;;
+      esac
+      if [ -n "$bs" ]; then
+        hex40 "$bs" || die "template: a blob sha in the tree is not 40 hex"
+        ghm "$T/w/t.blob" "repos/$tplrepo/git/blobs/$bs" -H "Accept: application/vnd.github.raw+json" || die "files[$i].path: cannot read the template's copy"
+        src=$(jq -r --argjson i "$i" '.files[$i].src' "$man")
+        case "$path" in
+          .devcontainer/Dockerfile) chk_dockerfile "$T/w/t.blob" "$T/files/$src" "$i" ;;
+          .devcontainer/devcontainer.json) chk_devcontainer "$T/w/t.blob" "$T/files/$src" "$i" ;;
+          *) cmp -s "$T/w/t.blob" "$T/files/$src" || die "files[$i].path: the copy differs from the template" ;;
+        esac
+        matched="$matched $path"
+      fi
+    fi
+    i=$((i + 1))
+  done
+fi
 
 # --- 4. confirm --------------------------------------------------------------------------------
 echo "repository: $arg"
@@ -251,20 +466,35 @@ echo "branch: $branch"
 echo "base: $base"
 echo "expect: $expect"
 echo "snapshot: $T"
+if [ "$hastpl" = true ]; then
+  echo "template: $tplrepo"
+  echo "template ref: $tplref"
+  echo "template commit: $tplcommit"
+  for p in $matched; do echo "matched the template: $p"; done
+fi
 i=0
 while [ "$i" -lt "$count" ]; do
-  src=$(jq -r --argjson i "$i" '.files[$i].src' "$man")
   path=$(jq -r --argjson i "$i" '.files[$i].path' "$man")
-  sha=$(jq -r --argjson i "$i" '.files[$i].sha256' "$man")
-  mode=$(jq -r --argjson i "$i" '.files[$i].mode // "100644"' "$man")
   old=$(jq -r --argjson i "$i" '.files[$i].old // empty' "$man")
-  size=$(wc -c <"$T/files/$src" | tr -d ' \r')
-  kind=new; [ -z "$old" ] || kind=update
-  mark=; case "$path" in *.md) ;; *) mark="  read before publishing" ;; esac
-  echo "file: $path $kind $mode $size $sha$mark"
-  echo "  read the snapshot copy: $T/files/$src"
+  if isdel "$i"; then
+    echo "file: $path delete $old"
+  else
+    src=$(jq -r --argjson i "$i" '.files[$i].src' "$man")
+    sha=$(jq -r --argjson i "$i" '.files[$i].sha256' "$man")
+    mode=$(jq -r --argjson i "$i" '.files[$i].mode // "100644"' "$man")
+    size=$(wc -c <"$T/files/$src" | tr -d ' \r')
+    kind=new; [ -z "$old" ] || kind=update
+    mark=; case "$path" in *.md) ;; *) mark="  read before publishing" ;; esac
+    echo "file: $path $kind $mode $size $sha$mark"
+    echo "  read the snapshot copy: $T/files/$src"
+  fi
   i=$((i + 1))
 done
+if [ "$haspr" = true ]; then
+  echo "pull request: the admin App will open one from $branch into $base"
+  echo "  read the manifest copy for the title: $man"
+  echo "  read the snapshot copy of the body: $T/files/$prbody"
+fi
 tty=${WOW_TTY:-/dev/tty}
 [ -r "$tty" ] || die "no terminal to ask for the confirmation on"
 printf 'publish these files as the admin App? [y/N] ' >&2
@@ -303,7 +533,6 @@ rdv() { gha "$@" >"$T/w/rd" 2>/dev/null </dev/null || return 1; tr -d '\r' <"$T/
 # --- 7. the branch -----------------------------------------------------------------------------
 defb=$(rdv "repos/$arg" --jq .default_branch) && [ -n "$defb" ] || die "cannot read the default branch"
 [ "$(printf '%s' "$branch" | tr A-Z a-z)" != "$(printf '%s' "$defb" | tr A-Z a-z)" ] || die "branch: must not be the default branch"
-hex40() { case "$1" in *[!0-9a-f]* | '') return 1 ;; esac; [ "${#1}" -eq 40 ]; }
 head=
 if [ "$expect" = new ]; then
   bhead=$(rdv "repos/$arg/git/ref/heads/$base" --jq .object.sha) && hex40 "$bhead" || die "cannot read the head of the base $base"
@@ -324,19 +553,25 @@ fi
 # --- 8. publish --------------------------------------------------------------------------------
 i=0
 while [ "$i" -lt "$count" ]; do
-  src=$(jq -r --argjson i "$i" '.files[$i].src' "$man")
   path=$(jq -r --argjson i "$i" '.files[$i].path' "$man")
   msg=$(jq -r --argjson i "$i" '.files[$i].msg' "$man")
   old=$(jq -r --argjson i "$i" '.files[$i].old // empty' "$man")
-  openssl base64 -A -in "$T/files/$src" >"$T/w/b64" || { report; die "cannot encode $path"; }
-  if [ -n "$old" ]; then
-    jq -n --arg message "$msg" --arg branch "$branch" --rawfile content "$T/w/b64" --arg sha "$old" '{message: $message, branch: $branch, content: $content, sha: $sha}' >"$T/w/body"
+  if isdel "$i"; then
+    verb=DELETE
+    jq -n --arg message "$msg" --arg branch "$branch" --arg sha "$old" '{message: $message, branch: $branch, sha: $sha}' >"$T/w/body" || { report; die "cannot build the request for $path"; }
   else
-    jq -n --arg message "$msg" --arg branch "$branch" --rawfile content "$T/w/b64" '{message: $message, branch: $branch, content: $content}' >"$T/w/body"
-  fi || { report; die "cannot build the request for $path"; }
-  gha -X PUT "repos/$arg/contents/$path" --input - >"$T/w/resp" 2>/dev/null <"$T/w/body" || { report; die "the PUT of $path failed; nothing further was written"; }
+    verb=PUT
+    src=$(jq -r --argjson i "$i" '.files[$i].src' "$man")
+    openssl base64 -A -in "$T/files/$src" >"$T/w/b64" || { report; die "cannot encode $path"; }
+    if [ -n "$old" ]; then
+      jq -n --arg message "$msg" --arg branch "$branch" --rawfile content "$T/w/b64" --arg sha "$old" '{message: $message, branch: $branch, content: $content, sha: $sha}' >"$T/w/body"
+    else
+      jq -n --arg message "$msg" --arg branch "$branch" --rawfile content "$T/w/b64" '{message: $message, branch: $branch, content: $content}' >"$T/w/body"
+    fi || { report; die "cannot build the request for $path"; }
+  fi
+  gha -X "$verb" "repos/$arg/contents/$path" --input - >"$T/w/resp" 2>/dev/null <"$T/w/body" || { report; die "the $verb of $path failed; nothing further was written"; }
   csha=$(jq -r '.commit.sha // empty' "$T/w/resp" 2>/dev/null) || csha=
-  hex40 "$csha" || { report; die "the PUT of $path answered with no usable commit sha"; }
+  hex40 "$csha" || { report; die "the $verb of $path answered with no usable commit sha"; }
   np=$(jq -r '.commit.parents | length' "$T/w/resp" 2>/dev/null) || np=
   p0=$(jq -r '.commit.parents[0].sha // empty' "$T/w/resp" 2>/dev/null) || p0=
   if [ "$np" != 1 ] || [ "$p0" != "$head" ]; then
@@ -358,3 +593,19 @@ cmp=$(jq -r '
   end' "$T/w/cmp") || die "the compare of $base and $branch is not in the expected shape"
 printf '%s\n' "$cmp"
 echo "published $count files onto $branch; head $head"
+
+# --- 10. pull request --------------------------------------------------------------------------
+if [ "$haspr" = true ]; then
+  jq -n --arg title "$(jq -r .pr.title "$man")" --arg head "$branch" --arg base "$base" --rawfile body "$T/files/$prbody" \
+    '{title: $title, head: $head, base: $base, body: $body}' >"$T/w/prbody" || die "the files were published, but the pull request request could not be built; no pull request was opened; check the repository's pull requests in the browser"
+  gha -X POST "repos/$arg/pulls" --input - >"$T/w/prresp" 2>/dev/null <"$T/w/prbody" \
+    || die "the pull request POST failed: the files were published, no pull request was confirmed and one may be open; check the repository's pull requests in the browser"
+  prnum=$(jq -r '.number | if type == "number" then tostring else "" end' "$T/w/prresp" 2>/dev/null) || prnum=
+  prhead=$(jq -r '.head.ref // ""' "$T/w/prresp" 2>/dev/null) || prhead=
+  prbase=$(jq -r '.base.ref // ""' "$T/w/prresp" 2>/dev/null) || prbase=
+  case "$prnum" in '' | 0* | *[!0-9]*) prnum= ;; esac
+  if [ -z "$prnum" ] || [ "$prhead" != "$branch" ] || [ "$prbase" != "$base" ]; then
+    die "the pull request response failed the check (number, head ref, base ref): the files were published, no pull request was confirmed and one may be open; check the repository's pull requests in the browser"
+  fi
+  echo "opened pull request #$prnum"
+fi

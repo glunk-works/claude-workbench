@@ -14,6 +14,13 @@
 # the last verified head after a failed PUT; TERM during a PUT (the stopped-by-a-signal line and the last verified head) and during the mint (neither line; a token this run did not write is left alone); a manifest of two documents; a failed revoke; an escaped compare file name; a file over
 # 32 KB (no argv carries it); an output reader that goes away after the mint (the signal line once, one revoke that finishes); the token in no output or argv; no .publish.* directory left; a second home with a tokens-root
 # file; usage errors (exit 2).
+#
+# #1842: .devcontainer/ and .gitattributes paths, delete entries (a DELETE verified like a PUT; a failed one, a bad commit sha and a wrong
+# parent each exit 1 after one revoke), the template check (the stub gh answers the tag ref, lightweight or annotated or only a branch, the
+# template's default branch and compare, the target's full_name, the recursive tree and the raw blobs from $tmp/tplsrc; a switch or a
+# template-tree copy drives each refusal, and each refusal mints nothing and sends no write), every new manifest refusal with gh and wow-admin
+# uncalled, and the PR the admin App opens (a failed POST and each failed response check exit 1 after one revoke, naming which happened);
+# no output carries the PR title or body, a staged or a template byte, or the token.
 set -u
 here=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -P -- "$here/.." && pwd)
@@ -61,13 +68,14 @@ cat >"$tmp/bin/gh" <<'STUB'
 # stub gh: only `gh api`; answers by method and endpoint
 d=$STUB_DIR
 printf '%s\n' "$*" >>"$d/gh.rawargv"
-method=GET ep= jqx= input= host=none
+method=GET ep= jqx= input= host=none hdr=
 [ "$1" = api ] && shift
 while [ $# -gt 0 ]; do
   case "$1" in
     --hostname) host=$2; shift ;;
     -X) method=$2; shift ;;
     --paginate) ;;
+    -H) hdr=$2; shift ;;
     --jq) jqx=$2; shift ;;
     --input) input=$2; shift ;;
     *) ep=$1 ;;
@@ -86,13 +94,49 @@ fail() { echo "gh: $1" >&2; exit 1; }
 n=$(wc -l <"$d/gh.calls" | tr -d ' ')
 body=
 if [ "$input" = - ]; then cat >"$d/body.$n"; body=$d/body.$n; fi
+TPLR=repos/603-Identity/devcontainers
+TPLC=cccccccccccccccccccccccccccccccccccccccc
+TAGO=dddddddddddddddddddddddddddddddddddddddd
+tpl=${STUB_TPL:-$d/../tplsrc}
 case "$method $ep" in
+  "GET $TPLR/git/ref/tags/"*)
+    has tagref && fail "Server Error (HTTP 500)"
+    [ "${STUB_TAGKIND:-light}" != branchonly ] || fail "Not Found (HTTP 404)"
+    r=refs/tags/${ep##*/git/ref/tags/}; [ -z "${STUB_TAGREF_WRONG:-}" ] || r=refs/tags/other
+    case "${STUB_TAGKIND:-light}" in
+      light) out "{\"ref\":\"$r\",\"object\":{\"type\":\"commit\",\"sha\":\"${STUB_COMMIT:-$TPLC}\"}}" ;;
+      lightblob) out "{\"ref\":\"$r\",\"object\":{\"type\":\"blob\",\"sha\":\"$TPLC\"}}" ;;
+      *) out "{\"ref\":\"$r\",\"object\":{\"type\":\"tag\",\"sha\":\"$TAGO\"}}" ;;
+    esac ;;
+  "GET $TPLR/git/tags/$TAGO")
+    has tagobj && fail "Server Error (HTTP 500)"
+    t=commit; [ "${STUB_TAGKIND:-}" != annotblob ] || t=blob
+    out "{\"object\":{\"type\":\"$t\",\"sha\":\"${STUB_COMMIT:-$TPLC}\"}}" ;;
+  "GET $TPLR/compare/"*)
+    has tplcompare && fail "Server Error (HTTP 500)"
+    out "{\"status\":\"${STUB_CMPSTATUS:-ahead}\"}" ;;
+  "GET $TPLR/git/trees/"*)
+    has tpltree && fail "Server Error (HTTP 500)"
+    ( cd "$tpl" && find . -type f | sed 's|^\./||' | sort ) | while IFS= read -r f; do
+      printf '%s\t%s\n' "template/$f" "$(printf '%s' "$f" | openssl dgst -sha1 -r | cut -d ' ' -f 1)"
+    done | jq -R -s --arg tr "${STUB_TRUNC:-false}" '{truncated: ($tr == "true"), tree: ([split("\n")[] | select(. != "") | split("\t") | {path: .[0], type: "blob", sha: .[1]}] + [{path: "template/.devcontainer", type: "tree", sha: "0"}])}' >"$d/tree.json"
+    out "$(cat "$d/tree.json")" ;;
+  "GET $TPLR/git/blobs/"*)
+    has tplblob && fail "Server Error (HTTP 500)"
+    want=${ep##*/git/blobs/}
+    ( cd "$tpl" && find . -type f | sed 's|^\./||' ) | while IFS= read -r f; do
+      [ "$(printf '%s' "$f" | openssl dgst -sha1 -r | cut -d ' ' -f 1)" = "$want" ] && { cat "$tpl/$f"; break; }
+    done ;;
+  "GET $TPLR")
+    has tpldefault && fail "Server Error (HTTP 500)"
+    out "{\"default_branch\":\"main\"}" ;;
   "GET installation/repositories")
     has inst && fail "Server Error (HTTP 500)"
     out "{\"repositories\":[{\"full_name\":\"${STUB_INST:-acme/repo1}\"}]}" ;;
   "GET repos/acme/repo1")
-    has default && fail "Server Error (HTTP 500)"
-    out "{\"default_branch\":\"${STUB_DEFAULT:-main}\"}" ;;
+    [ -n "${GH_TOKEN:-}" ] || { has fullname && fail "Server Error (HTTP 500)"; }
+    has default && [ -n "${GH_TOKEN:-}" ] && fail "Server Error (HTTP 500)"
+    out "{\"default_branch\":\"${STUB_DEFAULT:-main}\",\"full_name\":\"${STUB_FULLNAME:-acme/repo1}\"}" ;;
   "GET repos/acme/repo1/git/ref/heads/main")
     has baseref && fail "Server Error (HTTP 500)"
     out "{\"object\":{\"sha\":\"$BASEHEAD\"}}" ;;
@@ -105,7 +149,12 @@ case "$method $ep" in
     sha=$(jq -r .sha "$body"); printf '%s' "$sha" >"$d/head"
     cp "$body" "$d/refs.body"
     out "{\"ref\":\"x\",\"object\":{\"sha\":\"$sha\"}}" ;;
-  "PUT repos/acme/repo1/contents/"*)
+  "POST repos/acme/repo1/pulls")
+    has prpost && fail "Server Error (HTTP 500)"
+    cp "$body" "$d/pr.body"
+    out "$(jq -nc --slurpfile b "$body" --arg h "${STUB_PR_HEAD:-$(jq -r .head "$body")}" --arg bs "${STUB_PR_BASE:-$(jq -r .base "$body")}" --argjson n "${STUB_PR_NUM:-41}" \
+      '{number: $n, head: {ref: $h}, base: {ref: $bs}, title: $b[0].title, body: $b[0].body}')" ;;
+  "PUT repos/acme/repo1/contents/"* | "DELETE repos/acme/repo1/contents/"*)
     i=$(( $(cat "$d/putn" 2>/dev/null || echo 0) + 1 )); printf '%s' "$i" >"$d/putn"
     cp "$body" "$d/put.$i.body"; printf '%s\n' "${ep#repos/acme/repo1/contents/}" >>"$d/put.paths"
     [ "${STUB_SLEEP:-}" != "$i" ] || sleep 2
@@ -142,7 +191,7 @@ printf '{}\n' >"$tmp/dummy"
 reset() {
   rm -rf "$tmp/stub" "$home"
   mkdir -p "$tmp/stub" "$home"
-  unset STUB_MINT_SLEEP STUB_FAIL STUB_INST STUB_DEFAULT STUB_WRONGPARENT STUB_BADSHA STUB_SLEEP STUB_COMPARE_FILE STUB_MINT_RC STUB_REVOKE_RC STUB_GRANTED STUB_TOKEN_CONTENT STUB_TOKEN
+  unset STUB_MINT_SLEEP STUB_FAIL STUB_INST STUB_DEFAULT STUB_WRONGPARENT STUB_BADSHA STUB_SLEEP STUB_COMPARE_FILE STUB_MINT_RC STUB_REVOKE_RC STUB_GRANTED STUB_TOKEN_CONTENT STUB_TOKEN STUB_TPL STUB_TAGKIND STUB_TAGREF_WRONG STUB_COMMIT STUB_CMPSTATUS STUB_TRUNC STUB_FULLNAME STUB_PR_HEAD STUB_PR_BASE STUB_PR_NUM
   printf '%s' "$HEAD0" >"$tmp/stub/head"
 }
 
@@ -485,6 +534,327 @@ rc=0
 out=$(PATH="$tmp/bin:$PATH" HOME="$fakehome" WOW_HOME="$home" WOW_TTY="$tty" STUB_TOKEN=$OWN sh "$inst/wow-publish" acme/repo1 "$hd" 7 2>&1) || rc=$?
 assert_eq "a second home: rc" 0 "$rc"
 assert_eq "a second home: every call used the home's own token" 0 "$(grep -vc "^$OWN\$" "$tmp/stub/gh.tok" || true)"
+
+# =====================================================================================================================
+# #1842: .devcontainer/ and .gitattributes paths, delete entries, the template check, and the PR the admin App opens
+# =====================================================================================================================
+sh256() { openssl dgst -sha256 -r "$1" | cut -d ' ' -f 1; }
+lines() { printf '%s\n' "$@"; }
+CR=$(printf '\r'); FF=$(printf '\f'); VT=$(printf '\v'); TAB=$(printf '\t'); NONASCII=$(printf '\303\251')
+DFH1='# template Dockerfile ZZTEMPLATEZZ'; DFH2='ARG X=1'
+TPLC=cccccccccccccccccccccccccccccccccccccccc
+
+# the template tree the stub serves under template/ (a variant is a copy with one defect)
+tplsrc=$tmp/tplsrc
+mkdir -p "$tplsrc/.devcontainer" "$tplsrc/.github/workflows"
+lines "$DFH1" "$DFH2" 'FROM tpl-base@sha256:0000' 'USER 1000:1000' >"$tplsrc/.devcontainer/Dockerfile"
+lines '{' '  // the mount below is a per-repo value: tokens/OWNER/REPO ZZTEMPLATEZZ (OWNER/REPO)' \
+  '  "mounts": ["source=/h/tokens/OWNER/REPO,target=/run/wow,type=bind"]' '}' >"$tplsrc/.devcontainer/devcontainer.json"
+lines '* text=auto' >"$tplsrc/.gitattributes"
+lines 'on: push' >"$tplsrc/.github/workflows/shipped.yml"
+tv=0
+# tplvar: a fresh copy of the template tree; its path is in $v
+tplvar() { tv=$((tv + 1)); v=$tmp/tplv.$tv; cp -R "$tplsrc" "$v"; }
+
+restage() { modman "(.files[] | select(.src == \"$1\") | .sha256) = \"$(sh256 "$hd/$1")\""; }
+# setdf <lines...>: write the staged Dockerfile and restage it
+setdf() { lines "$@" >"$hd/Dockerfile"; restage Dockerfile; }
+# a staged copy that matches the template: own FROM line, one extras line
+okdf() { setdf "$DFH1" "$DFH2" 'FROM repo-base:1@sha256:1111' 'RUN echo ZZSTAGEDZZ' 'USER 1000:1000'; }
+
+# newtpl: a cutover's template PR: three template files, a shipped and an own workflow, a delete and a pr block, expect new
+newtpl() {
+  newhand; rm -f "$hd/a.yml" "$hd/b.md"
+  lines "$DFH1" "$DFH2" 'FROM repo-base:1@sha256:1111' 'RUN echo ZZSTAGEDZZ' 'USER 1000:1000' >"$hd/Dockerfile"
+  sed 's|tokens/OWNER/REPO,target|tokens/acme/repo1,target|' "$tplsrc/.devcontainer/devcontainer.json" >"$hd/dc.json"
+  cp "$tplsrc/.gitattributes" "$hd/ga"
+  cp "$tplsrc/.github/workflows/shipped.yml" "$hd/wf1.yml"
+  lines 'on: pull_request' >"$hd/wf2.yml"
+  lines 'body ZZBODYZZ' >"$hd/pr-body.md"
+  jq -n --arg d "$(sh256 "$hd/Dockerfile")" --arg j "$(sh256 "$hd/dc.json")" --arg g "$(sh256 "$hd/ga")" \
+    --arg w1 "$(sh256 "$hd/wf1.yml")" --arg w2 "$(sh256 "$hd/wf2.yml")" --arg pb "$(sh256 "$hd/pr-body.md")" --arg old "$OLD1" '
+    {branch: "feat/x", base: "main", expect: "new", template: {ref: "v1.2.3"}, files: [
+      {src: "Dockerfile", path: ".devcontainer/Dockerfile", sha256: $d, msg: "feat: add Dockerfile"},
+      {src: "dc.json", path: ".devcontainer/devcontainer.json", sha256: $j, msg: "feat: add devcontainer.json"},
+      {src: "ga", path: ".gitattributes", sha256: $g, msg: "feat: add gitattributes"},
+      {src: "wf1.yml", path: ".github/workflows/shipped.yml", sha256: $w1, msg: "ci: shipped workflow"},
+      {src: "wf2.yml", path: ".github/workflows/own.yml", sha256: $w2, msg: "ci: own workflow"},
+      {path: ".devcontainer/old.sh", msg: "chore: remove old.sh", old: $old, delete: true}],
+     pr: {title: "chore: devcontainer ZZTITLEZZ", body: "pr-body.md", sha256: $pb}}' >"$hd/7-manifest.json"
+  rm -f "$tmp/stub/head"
+}
+gwrites() { if [ -f "$tmp/stub/gh.calls" ]; then grep -c '^\(PUT\|DELETE\|POST\)' "$tmp/stub/gh.calls" || true; else echo 0; fi; }
+gcalls() { if [ -f "$tmp/stub/gh.calls" ]; then grep -c -- "$1" "$tmp/stub/gh.calls" || true; else echo 0; fi; }
+# tref <label> <message pattern>: a template refusal: nothing minted, no write reached gh, no staged or template byte or PR text printed
+tref() {
+  assert_eq "$1: rc" 1 "$rc"
+  assert_eq "$1: the rule named" 1 "$(cnt "$out" "$2")"
+  assert_eq "$1: wow-admin never called" 0 "$(nl "$tmp/stub/admin.calls")"
+  assert_eq "$1: no write reached gh" 0 "$(gwrites)"
+  assert_eq "$1: no staged, template or PR bytes in the output" 0 "$(cnt "$out" 'ZZSTAGEDZZ\|ZZTEMPLATEZZ\|ZZTITLEZZ\|ZZBODYZZ')"
+  assert_eq "$1: no .publish directory left" 0 "$(leftover)"
+}
+unset GH_TOKEN GH_HOST GITHUB_TOKEN GH_ENTERPRISE_TOKEN
+
+# --- the template happy path, with a lightweight and an annotated tag
+for kind in light annotated; do
+  reset; newtpl; STUB_TAGKIND=$kind pub
+  l="template happy ($kind)"
+  assert_eq "$l: rc" 0 "$rc"
+  assert_eq "$l: one mint" 1 "$(grep -c -- '--perms contents=write,pull_requests=write,workflows=write' "$tmp/stub/admin.calls" || true)"
+  assert_eq "$l: one revoke" 1 "$(revokes)"
+  assert_eq "$l: the delete line names path, delete and old" 1 "$(cnt "$out" "^file: .devcontainer/old.sh delete $OLD1\$")"
+  assert_eq "$l: the template repository" 1 "$(cnt "$out" '^template: 603-Identity/devcontainers$')"
+  assert_eq "$l: the ref" 1 "$(cnt "$out" '^template ref: v1.2.3$')"
+  assert_eq "$l: the resolved commit" 1 "$(cnt "$out" "^template commit: $TPLC\$")"
+  for p in .devcontainer/Dockerfile .devcontainer/devcontainer.json .gitattributes .github/workflows/shipped.yml; do
+    assert_eq "$l: matched $p" 1 "$(cnt "$out" "^matched the template: $p\$")"
+  done
+  assert_eq "$l: the unshipped workflow is not compared" 0 "$(cnt "$out" 'matched the template: .github/workflows/own.yml')"
+  assert_eq "$l: the pull request line" 1 "$(cnt "$out" '^pull request: the admin App will open one from feat/x into main$')"
+  assert_eq "$l: the manifest copy is named" 1 "$(cnt "$out" '^  read the manifest copy for the title: .*/manifest.json$')"
+  assert_eq "$l: the body's snapshot copy is named" 1 "$(cnt "$out" '^  read the snapshot copy of the body: .*/files/pr-body.md$')"
+  assert_eq "$l: the published line counts the delete" 1 "$(cnt "$out" "^published 6 files onto feat/x; head $(printf 'c%039d' 6)\$")"
+  assert_eq "$l: the compare" 1 "$(cnt "$out" '^ahead by 6 commits$')"
+  assert_eq "$l: the pull request line follows" 1 "$(cnt "$out" '^opened pull request #41$')"
+  assert_eq "$l: the pull request line comes after the published line" "published
+opened" "$(printf '%s\n' "$out" | sed -n 's/^published .*/published/p;s/^opened pull request.*/opened/p')"
+  assert_eq "$l: five PUTs" 5 "$(gcalls '^PUT')"
+  assert_eq "$l: one DELETE" 1 "$(gcalls '^DELETE')"
+  assert_eq "$l: entries in manifest order" ".devcontainer/Dockerfile .devcontainer/devcontainer.json .gitattributes .github/workflows/shipped.yml .github/workflows/own.yml .devcontainer/old.sh" "$(tr '\n' ' ' <"$tmp/stub/put.paths" | sed 's/ $//')"
+  assert_eq "$l: the DELETE body holds only message, branch and sha" 'branch message sha' "$(jq -r 'keys | join(" ")' "$tmp/stub/put.6.body")"
+  assert_eq "$l: the DELETE sha is old" "$OLD1" "$(jq -r .sha "$tmp/stub/put.6.body")"
+  assert_eq "$l: the DELETE branch" feat/x "$(jq -r .branch "$tmp/stub/put.6.body")"
+  assert_eq "$l: the PR POST names the branch and the base" "feat/x main" "$(jq -r '.head + " " + .base' "$tmp/stub/pr.body")"
+  assert_eq "$l: the PR POST carries the title" "chore: devcontainer ZZTITLEZZ" "$(jq -r .title "$tmp/stub/pr.body")"
+  assert_eq "$l: the PR POST carries the body text" "body ZZBODYZZ" "$(jq -r .body "$tmp/stub/pr.body")"
+  assert_eq "$l: no PR title or body text in the output" 0 "$(cnt "$out" 'ZZTITLEZZ\|ZZBODYZZ')"
+  assert_eq "$l: the token is not in the output" 0 "$(cnt "$out" "$TOKEN")"
+  assert_eq "$l: the compare URL is the commit to the default branch" 1 "$(grep -c "^GET repos/603-Identity/devcontainers/compare/$TPLC...main\$" "$tmp/stub/gh.calls" || true)"
+  assert_eq "$l: the blobs are read raw" 4 "$(grep -c -- '-H Accept: application/vnd.github.raw+json' "$tmp/stub/gh.rawargv" || true)"
+  n=$(grep -n '^GET installation/repositories$' "$tmp/stub/gh.calls" | cut -d : -f 1)
+  assert_eq "$l: every read before the mint is the maintainer's own (no token)" 0 "$(head -n $((n - 1)) "$tmp/stub/gh.env" | grep -vc 'token=0' || true)"
+  assert_eq "$l: every call after the mint carries the token" 0 "$(tail -n +"$n" "$tmp/stub/gh.env" | grep -c 'token=0' || true)"
+  assert_eq "$l: every gh call names --hostname github.com" 0 "$(grep -vc '^github.com$' "$tmp/stub/gh.host" || true)"
+  assert_eq "$l: no .publish directory left" 0 "$(leftover)"
+done
+assert_eq "template happy: the annotated tag object was read once" 1 "$(gcalls 'git/tags/')"
+
+# --- a lightweight and an annotated tag are the only resolutions; each failed or wrong read stops before the mint
+reset; newtpl; STUB_FAIL=tagref pub;                tref "a failed tag read" 'cannot read the tag'
+reset; newtpl; STUB_TAGKIND=branchonly pub;          tref "a name that exists only as a branch" 'cannot read the tag'
+reset; newtpl; STUB_TAGKIND=annotated STUB_FAIL=tagobj pub; tref "a failed tag object read" 'cannot read the annotated tag object'
+reset; newtpl; STUB_FAIL=tpldefault pub;             tref "a failed default-branch read" "cannot read the template repository's default branch"
+reset; newtpl; STUB_FAIL=tplcompare pub;             tref "a failed compare read" 'cannot read the compare'
+reset; newtpl; STUB_FAIL=tpltree pub;                tref "a failed tree read" "cannot read the template's tree"
+reset; newtpl; STUB_FAIL=tplblob pub;                tref "a failed blob read" "cannot read the template's copy"
+reset; newtpl; STUB_FAIL=fullname pub;               tref "a failed full_name read" "cannot read the repository's full_name"
+reset; newtpl; STUB_TAGREF_WRONG=1 pub;              tref "a tag answer whose ref differs" 'names another ref'
+reset; newtpl; STUB_TAGKIND=lightblob pub;           tref "a lightweight ref whose object is not a commit" 'does not point at a commit'
+reset; newtpl; STUB_TAGKIND=annotblob pub;           tref "an annotated tag whose target is not a commit" 'annotated tag does not point at a commit'
+reset; newtpl; STUB_COMMIT=abc123 pub;               tref "a final commit sha that is not 40 hex" 'commit sha is not 40 hex'
+reset; newtpl; STUB_TAGKIND=annotated STUB_COMMIT=abc123 pub; tref "an annotated tag's commit sha that is not 40 hex" 'commit sha is not 40 hex'
+reset; newtpl; STUB_CMPSTATUS=diverged pub;          tref "a tag whose commit is not on the default branch (diverged)" "not on the template repository's default branch"
+reset; newtpl; STUB_CMPSTATUS=behind pub;            tref "a tag whose commit is not on the default branch (behind)" "not on the template repository's default branch"
+reset; newtpl; STUB_TRUNC=true pub;                  tref "a truncated tree" 'truncated'
+tplvar; rm "$v/.devcontainer/Dockerfile"
+reset; newtpl; STUB_TPL=$v pub;                      tref "a tree without the template Dockerfile" 'no template Dockerfile'
+tplvar; rm "$v/.devcontainer/devcontainer.json"
+reset; newtpl; STUB_TPL=$v pub;                      tref "a tree without the template devcontainer.json" 'no template devcontainer.json'
+tplvar; rm "$v/.gitattributes"
+reset; newtpl; STUB_TPL=$v pub;                      tref "a .gitattributes entry the template does not ship" 'does not ship this file'
+reset; newtpl; lines 'echo x' >"$hd/extra.sh"; modman ".files += [{src: \"extra.sh\", path: \".devcontainer/extra.sh\", sha256: \"$(sh256 "$hd/extra.sh")\", msg: \"feat: extra\"}]"; pub
+tref "a .devcontainer/ entry the template does not ship" 'does not ship this file'
+tplvar; lines 'echo x' >"$v/.devcontainer/old.sh"
+reset; newtpl; STUB_TPL=$v pub;                      tref "a delete of a path the template ships" 'delete entry names a file the template ships'
+tplvar; lines '# t' 'ARG X=1' 'USER 1000:1000' >"$v/.devcontainer/Dockerfile"
+reset; newtpl; STUB_TPL=$v pub;                      tref "a template Dockerfile with no FROM line" 'does not hold exactly one FROM line'
+tplvar; lines 'FROM a' 'FROM b' 'USER 1000:1000' >"$v/.devcontainer/Dockerfile"
+reset; newtpl; STUB_TPL=$v pub;                      tref "a template Dockerfile with two FROM lines" 'does not hold exactly one FROM line'
+tplvar; lines 'FROM a' 'RUN x' >"$v/.devcontainer/Dockerfile"
+reset; newtpl; STUB_TPL=$v pub;                      tref "a template Dockerfile with no final USER line" 'does not end with a USER 1000:1000 line'
+tplvar; lines 'USER 1000:1000' 'FROM a' >"$v/.devcontainer/Dockerfile"
+reset; newtpl; STUB_TPL=$v pub;                      tref "a template Dockerfile whose USER line is before its FROM line" 'does not end with a USER 1000:1000 line'
+tplvar; lines '{' '  "mounts": ["source=/h/tokens/OWNER/OTHER,target=/run/wow"]' '}' >"$v/.devcontainer/devcontainer.json"
+reset; newtpl; STUB_TPL=$v pub;                      tref "a template devcontainer.json with the mount string zero times" 'token mount string exactly once'
+tplvar; lines '{' '  "a": "tokens/OWNER/REPO,target=/run/wow", "b": "tokens/OWNER/REPO,target=/run/wow"' '}' >"$v/.devcontainer/devcontainer.json"
+reset; newtpl; STUB_TPL=$v pub;                      tref "a template devcontainer.json with the mount string twice" 'token mount string exactly once'
+
+# --- refusals driven by the staged copy
+dfcase() { # <label> <pattern> <Dockerfile lines...>
+  l=$1 pat=$2; shift 2
+  reset; newtpl; setdf "$@"; pub; tref "$l" "$pat"
+}
+dfcase "a changed byte before the FROM line" 'differs from the template before the FROM line' "$DFH1" 'ARG X=2' 'FROM r:1' 'RUN echo ZZSTAGEDZZ' 'USER 1000:1000'
+dfcase "a changed comment before the FROM line" 'differs from the template before the FROM line' '# changed' "$DFH2" 'FROM r:1' 'RUN echo ZZSTAGEDZZ' 'USER 1000:1000'
+dfcase "a line inserted between the template's bytes and the FROM line" "FROM line is not where" "$DFH1" "$DFH2" 'ARG Y=1' 'FROM r:1' 'RUN echo ZZSTAGEDZZ' 'USER 1000:1000'
+dfcase "a second FROM line (uppercase)" 'exactly one FROM line' "$DFH1" "$DFH2" 'FROM r:1' 'FROM x' 'USER 1000:1000'
+dfcase "a second FROM line (lowercase)" 'exactly one FROM line' "$DFH1" "$DFH2" 'FROM r:1' 'from x' 'USER 1000:1000'
+dfcase "a second FROM line (indented)" 'exactly one FROM line' "$DFH1" "$DFH2" 'FROM r:1' "  ${TAB}FROM x" 'USER 1000:1000'
+dfcase "no FROM line" 'exactly one FROM line' "$DFH1" "$DFH2" 'RUN echo ZZSTAGEDZZ' 'USER 1000:1000'
+dfcase "a changed byte after the final USER line" "does not end with a newline and the template's last line" "$DFH1" "$DFH2" 'FROM r:1' 'USER 1000:1001'
+dfcase "a line after the final USER line" "does not end with a newline and the template's last line" "$DFH1" "$DFH2" 'FROM r:1' 'USER 1000:1000' 'RUN x'
+dfcase "the final USER line joined to the line before it" "does not end with a newline and the template's last line" "$DFH1" "$DFH2" 'FROM r:1' 'RUN echo ZZSTAGEDZZ USER 1000:1000'
+dfcase "a backslash directly before the USER line" 'ends in a backslash' "$DFH1" "$DFH2" 'FROM r:1' 'RUN echo a \' 'USER 1000:1000'
+dfcase "a backslash and trailing spaces before the USER line" 'ends in a backslash' "$DFH1" "$DFH2" 'FROM r:1' "RUN echo a \\  ${TAB} " 'USER 1000:1000'
+dfcase "a backslash then a blank line before the USER line" 'ends in a backslash' "$DFH1" "$DFH2" 'FROM r:1' 'RUN echo a \' '' 'USER 1000:1000'
+dfcase "a backslash then a comment line before the USER line" 'ends in a backslash' "$DFH1" "$DFH2" 'FROM r:1' 'RUN echo a \' '  # comment' 'USER 1000:1000'
+dfcase "a backslash then a blank and a comment line before the USER line" 'ends in a backslash' "$DFH1" "$DFH2" 'FROM r:1' 'RUN echo a \' '# c' '  ' 'USER 1000:1000'
+dfcase "a FROM line ending in a backslash" 'ends in a backslash' "$DFH1" "$DFH2" 'FROM r:1 \' 'USER 1000:1000'
+dfcase "a carriage return in the extras" 'control character' "$DFH1" "$DFH2" 'FROM r:1' "RUN echo a$CR" 'USER 1000:1000'
+dfcase "a form feed in the extras" 'control character' "$DFH1" "$DFH2" 'FROM r:1' "RUN echo a${FF}b" 'USER 1000:1000'
+dfcase "a vertical tab in the extras" 'control character' "$DFH1" "$DFH2" 'FROM r:1' "RUN echo a${VT}b" 'USER 1000:1000'
+dfcase "a non-ASCII byte in the extras" 'non-ASCII' "$DFH1" "$DFH2" 'FROM r:1' "RUN echo $NONASCII" 'USER 1000:1000'
+dfcase "a carriage return in the FROM line" 'control character' "$DFH1" "$DFH2" "FROM r:1$CR" 'RUN echo a' 'USER 1000:1000'
+dfcase "a heredoc in the extras whose name is the USER line" 'less-than sign' "$DFH1" "$DFH2" 'FROM r:1' 'RUN cat <<"USER 1000:1000"' 'USER 1000:1000'
+dfcase "a less-than sign split across a continuation" 'less-than sign' "$DFH1" "$DFH2" 'FROM r:1' 'RUN cat <\' '<EOF' 'USER 1000:1000'
+reset; newtpl; sed 's|tokens/acme/repo1,target|tokens/acme/other,target|' "$hd/dc.json" >"$hd/dc2.json"; mv "$hd/dc2.json" "$hd/dc.json"; restage dc.json; pub
+tref "a devcontainer.json with a different repo in the mount" 'differs from the template apart from the token'
+reset; newtpl; sed 's|"mounts"|"appPort": 3000, "mounts"|' "$hd/dc.json" >"$hd/dc2.json"; mv "$hd/dc2.json" "$hd/dc.json"; restage dc.json; pub
+tref "a devcontainer.json with an added appPort" 'differs from the template apart from the token'
+reset; newtpl; sed 's|OWNER/REPO ZZTEMPLATEZZ|acme/repo1 ZZTEMPLATEZZ|' "$hd/dc.json" >"$hd/dc2.json"; mv "$hd/dc2.json" "$hd/dc.json"; restage dc.json; pub
+tref "a devcontainer.json with the comment's OWNER/REPO replaced" 'differs from the template apart from the token'
+reset; newtpl; lines '* text=auto' '*.sh eol=lf' >"$hd/ga"; restage ga; pub
+tref "a changed .gitattributes" 'differs from the template'
+reset; newtpl; lines 'on: push' '# edited' >"$hd/wf1.yml"; restage wf1.yml; pub
+tref "a .github/ entry the template ships with a changed byte" 'differs from the template'
+
+# --- the template is required for a path outside .github/; each manifest refusal leaves gh and wow-admin uncalled
+reset; newtpl; modman 'del(.template)'; pub; refused "a .devcontainer/ entry with no template" ''
+reset; newhand; modman '.files[0].path=".devcontainer/x"'; pub; refused "a .devcontainer/ file entry only, no template" ''
+reset; newhand; modman '.files[0].path=".gitattributes"'; pub; refused "a .gitattributes entry with no template" ''
+reset; newhand; modman '.files += [{path: ".devcontainer/old.sh", msg: "x", old: "1111111111111111111111111111111111111111", delete: true}]'; pub
+refused "a .devcontainer/ delete entry with no template" ''
+reset; newhand; modman '.files += [{path: ".github/old.yml", msg: "x", old: "1111111111111111111111111111111111111111", delete: true}]'; modman '.template={ref:"v1"}'; STUB_FAIL=tagref pub
+tref "template ref v1 is read as a tag when a .github/-only manifest carries a template" 'cannot read the tag'
+dent() { # <label> <jq filter on the delete entry>: a delete entry changed by the filter in an otherwise valid manifest
+  reset; newhand; modman '.files += [{path: ".github/old.yml", msg: "x", old: "1111111111111111111111111111111111111111", delete: true}]'
+  modman "(.files[2]) |= ($2)"; pub; refused "$1" "${3:-}"
+}
+dent "a delete entry with no old" 'del(.old)'
+dent "a delete entry with no path" 'del(.path)'
+dent "a delete entry with no msg" 'del(.msg)'
+dent "a delete entry with a non-hex old" ".old=\"$BADV\"" "$BADV"
+dent "a delete entry with a null old" '.old=null'
+dent "a delete entry with an uppercase old" '.old="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"' AAAAAAAAAAAA
+dent "a delete entry with delete false" '.delete=false'
+dent "a delete entry with delete the string true" '.delete="true"'
+dent "a delete entry with delete 1" '.delete=1'
+dent "a delete entry with a src" '.src="a.yml"'
+dent "a delete entry with a mode" '.mode="100644"'
+dent "a delete entry with a sha256" '.sha256="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"'
+dent "a delete entry sharing a path with a file entry" '.path=".github/b.md"'
+dent "a delete entry with a bad path" ".path=\"src/$BADV\"" "$BADV"
+dent "a delete entry with a bad msg" '.msg=""'
+reset; newhand; modman '.files += [{path: ".github/old.yml", msg: "x", old: "1111111111111111111111111111111111111111", delete: true}]'; modman '.files[2].path=.files[0].path | .files |= [.[2]] + .[0:2]'; pub
+refused "a delete entry sharing a path with a file entry (order reversed)" ''
+for pth in 'src/x' '.gitattributes/x' '.gitattributesx' '.github' '.devcontainer' '.devcontainerx/a' '.github/../x' '.devcontainer/a//b' 'x/.github/a'; do
+  reset; newhand; modman ".files[0].path=\"$pth\""; modman '.template={ref:"v1"}'; pub; refused "a path outside the three allowed forms ($pth)" ''
+done
+tmanifest() { # <label> <jq filter on the manifest>: a .github/-only manifest changed by the filter
+  reset; newhand; modman "$2"; pub; refused "$1" "${3:-}"
+}
+tmanifest "a template that is a string" '.template="v1"'
+tmanifest "a template that is null" '.template=null'
+tmanifest "a template that is an array" '.template=["v1"]'
+tmanifest "a template with another key" ".template={ref: \"v1\", other: \"$BADV\"}" "$BADV"
+tmanifest "a template with no ref" '.template={}'
+tmanifest "a template ref that is not a string" '.template={ref: 1}'
+tmanifest "a template ref that is empty" '.template={ref: ""}'
+tmanifest "a template ref starting with a dash" ".template={ref: \"-$BADV\"}" "$BADV"
+tmanifest "a template ref starting with a dot" ".template={ref: \".$BADV\"}" "$BADV"
+tmanifest "a template ref with a slash" ".template={ref: \"a/$BADV\"}" "$BADV"
+tmanifest "a template ref with a space" ".template={ref: \"a $BADV\"}" "$BADV"
+tmanifest "a template ref with a question mark" ".template={ref: \"a?$BADV\"}" "$BADV"
+# the pr block
+prman() { # <label> <jq filter on the manifest> [value]: a valid pr block and expect new, then the filter
+  reset; newhand; lines 'body' >"$hd/pb.md"
+  modman ".expect=\"new\" | del(.files[0].old) | .pr={title: \"t\", body: \"pb.md\", sha256: \"$(sh256 "$hd/pb.md")\"}"
+  modman "$2"; pub; refused "$1" "${3:-}"
+}
+prman "a pr that is a string" '.pr="x"'
+prman "a pr that is null" '.pr=null'
+prman "a pr with a missing title" 'del(.pr.title)'
+prman "a pr with a missing body" 'del(.pr.body)'
+prman "a pr with a missing sha256" 'del(.pr.sha256)'
+prman "a pr with an extra key" ".pr.base=\"$BADV\"" "$BADV"
+prman "a pr with an empty title" '.pr.title=""'
+prman "a pr with a title holding a newline" ".pr.title=\"$BADV\\nx\"" "$BADV"
+prman "a pr with a title with a control character" ".pr.title=\"$BADV\\u001bx\"" "$BADV"
+prman "a pr with a title over 200 characters" ".pr.title=\"$BADV$(head -c 210 /dev/zero | tr '\0' 'x')\"" "$BADV"
+prman "a pr with a body holding a slash" ".pr.body=\"x/$BADV\"" "$BADV"
+prman "a pr with a body starting with a dot" ".pr.body=\".$BADV\"" "$BADV"
+prman "a pr with a body starting with a dash" ".pr.body=\"-$BADV\"" "$BADV"
+prman "a pr with a body that is absent" '.pr.body="nobody.md"'
+prman "a pr with a short sha256" ".pr.sha256=\"$BADV\"" "$BADV"
+prman "a pr whose body's SHA-256 differs" '.pr.sha256="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"'
+prman "a pr with expect an existing head" ".expect=\"$HEAD0\""
+reset; newhand; lines 'body' >"$hd/pb.md"; modman ".expect=\"new\" | del(.files[0].old) | .pr={title: \"t\", body: \"pb.md\", sha256: \"$(sh256 "$hd/pb.md")\"}"
+rm "$hd/pb.md"; ln -s a.yml "$hd/pb.md"; modman ".pr.sha256=\"$(sh256 "$hd/a.yml")\""; pub
+refused "a pr body that is a link" ''
+reset; newhand; lines 'body' >"$hd/pb.md"; modman ".expect=\"new\" | del(.files[0].old) | .pr={title: \"t\", body: \"pb.md\", sha256: \"$(sh256 "$hd/pb.md")\"}"
+rm "$hd/pb.md"; mkdir "$hd/pb.md"; pub
+refused "a pr body that is a directory" ''
+
+# --- a delete entry on a .github/ path in a manifest with no template publishes, with no template read and no PR
+reset; newhand; modman '.files += [{path: ".github/old.yml", msg: "ci: remove old", old: "2222222222222222222222222222222222222222", delete: true}]'; pub
+assert_eq "a delete with no template: rc" 0 "$rc"
+assert_eq "a delete with no template: the delete line" 1 "$(cnt "$out" '^file: .github/old.yml delete 2222222222222222222222222222222222222222$')"
+assert_eq "a delete with no template: the published line counts it" 1 "$(cnt "$out" "^published 3 files onto feat/x; head $(printf 'c%039d' 3)\$")"
+assert_eq "a delete with no template: one DELETE to the contents API" 1 "$(gcalls '^DELETE repos/acme/repo1/contents/.github/old.yml$')"
+assert_eq "a delete with no template: no read of the template repository" 0 "$(gcalls '603-Identity')"
+assert_eq "a delete with no template: no pull request opened" 0 "$(gcalls 'pulls')"
+assert_eq "a delete with no template: no opened line" 0 "$(cnt "$out" 'opened pull request')"
+assert_eq "a delete with no template: the delete body is message, branch and sha" 'branch message sha' "$(jq -r 'keys | join(" ")' "$tmp/stub/put.3.body")"
+assert_eq "a delete with no template: one revoke" 1 "$(revokes)"
+assert_eq "a delete with no template: every call carries the token" 0 "$(grep -c 'token=0' "$tmp/stub/gh.env" || true)"
+
+# --- a failed DELETE, a bad commit sha and a wrong parent on a DELETE: one revoke, exit 1
+delman() { reset; newhand; modman '.files += [{path: ".github/old.yml", msg: "ci: remove old", old: "2222222222222222222222222222222222222222", delete: true}]'; }
+delman; STUB_FAIL=put3 pub
+assert_eq "a failed DELETE: rc" 1 "$rc"
+assert_eq "a failed DELETE: one revoke" 1 "$(revokes)"
+assert_eq "a failed DELETE: named" 1 "$(cnt "$out" 'the DELETE of .github/old.yml failed')"
+assert_eq "a failed DELETE: the verified files are listed" 1 "$(cnt "$out" '^verified so far: .github/workflows/a.yml .github/b.md$')"
+assert_eq "a failed DELETE: no published line" 0 "$(cnt "$out" '^published ')"
+delman; STUB_BADSHA=3 pub
+assert_eq "a DELETE answering a commit sha that is not 40 hex: rc" 1 "$rc"
+assert_eq "a DELETE answering a commit sha that is not 40 hex: one revoke" 1 "$(revokes)"
+assert_eq "a DELETE answering a commit sha that is not 40 hex: named" 1 "$(cnt "$out" 'the DELETE of .github/old.yml answered with no usable commit sha')"
+delman; STUB_WRONGPARENT=3 pub
+assert_eq "a DELETE with a wrong parent: rc" 1 "$rc"
+assert_eq "a DELETE with a wrong parent: one revoke" 1 "$(revokes)"
+assert_eq "a DELETE with a wrong parent: names the path and commit" 1 "$(cnt "$out" "\\.github/old\\.yml landed as commit $(printf 'c%039d' 3) ")"
+
+# --- the PR open: a failed POST and each failed check exit 1 after one revoke and say which of the two happened
+prnew() { reset; newhand; lines 'body ZZBODYZZ' >"$hd/pb.md"
+  modman ".expect=\"new\" | del(.files[0].old) | .pr={title: \"title ZZTITLEZZ\", body: \"pb.md\", sha256: \"$(sh256 "$hd/pb.md")\"}"; rm -f "$tmp/stub/head"; }
+prfail() { # <label> <pattern for the cause> [the other pattern that must be absent]
+  assert_eq "$1: rc" 1 "$rc"
+  assert_eq "$1: one revoke" 1 "$(revokes)"
+  assert_eq "$1: the files were published" 1 "$(cnt "$out" '^published 2 files onto feat/x')"
+  assert_eq "$1: the cause" 1 "$(cnt "$out" "$2")"
+  assert_eq "$1: not the other cause" 0 "$(cnt "$out" "$3")"
+  assert_eq "$1: no pull request confirmed" 0 "$(cnt "$out" '^opened pull request')"
+  assert_eq "$1: says no pull request was confirmed and one may be open" 1 "$(cnt "$out" 'no pull request was confirmed and one may be open')"
+  assert_eq "$1: points at the browser" 1 "$(cnt "$out" "check the repository's pull requests in the browser")"
+  assert_eq "$1: no PR title or body text or token in the output" 0 "$(cnt "$out" "ZZTITLEZZ\\|ZZBODYZZ\\|$TOKEN")"
+  assert_eq "$1: the revoke line" 1 "$(cnt "$out" '^revoke: ok$')"
+}
+prnew; pub
+assert_eq "a pr on a new branch: rc" 0 "$rc"
+assert_eq "a pr on a new branch: the opened line" 1 "$(cnt "$out" '^opened pull request #41$')"
+assert_eq "a pr on a new branch: one PR POST" 1 "$(gcalls '^POST repos/acme/repo1/pulls$')"
+assert_eq "a pr on a new branch: no title or body in the output" 0 "$(cnt "$out" 'ZZTITLEZZ\|ZZBODYZZ')"
+assert_eq "a pr on a new branch: the revoke comes after the opened line" "opened
+revoke" "$(printf '%s\n' "$out" | sed -n 's/^opened pull request.*/opened/p;s/^revoke: ok$/revoke/p')"
+prnew; STUB_FAIL=prpost pub;          prfail "a failed PR POST" 'the pull request POST failed' 'response failed the check'
+prnew; STUB_PR_HEAD=other pub;        prfail "a PR response with a wrong head ref" 'response failed the check' 'POST failed'
+prnew; STUB_PR_BASE=other pub;        prfail "a PR response with a wrong base ref" 'response failed the check' 'POST failed'
+prnew; STUB_PR_NUM='"abc"' pub;       prfail "a PR response with a non-numeric number" 'response failed the check' 'POST failed'
+prnew; STUB_PR_NUM=0 pub;             prfail "a PR response with a zero number" 'response failed the check' 'POST failed'
+prnew; STUB_PR_NUM=-3 pub;            prfail "a PR response with a negative number" 'response failed the check' 'POST failed'
+prnew; STUB_PR_NUM=4.5 pub;           prfail "a PR response with a fractional number" 'response failed the check' 'POST failed'
 
 # --- usage
 reset; newhand
