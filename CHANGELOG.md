@@ -21,10 +21,21 @@ the GitHub release notes.
 
 ## [Unreleased]
 
+## [0.42.0] — 2026-12-01
+
+**⚠️ Migration** — no `.ai/project.yml` needs a change on this bump. Reinstall the host tools in every home for `wow-publish`'s template route (#1842) and the host-tool fixes below; a cutover's template PR also needs #1856's Dockerfile fix to `wow-publish`, which applies once the host tools are reinstalled from a commit that includes it.
+
 ### Added
 
 - `/way-of-working:ship` now prints an `Expected red:` line, and carries it into a new PR's body, naming the workflow files the branch's changes name but the branch's author left uncommitted (`workflow-gap.sh`) (#1815).
 - `wow-publish` publishes `.devcontainer/` and `.gitattributes` paths, deletes a file, opens the PR as the admin App when the manifest asks, and checks staged template files against the shared template at a tag on its default branch before the mint, so a cutover's template PR goes through it; it applies once the host tools are reinstalled (#1842).
+
+### Changed
+
+- The driver's standing conventions now ship in `/way-of-working:lanes` (a fuller spec review, the handling of an escalated spec with a drafted answer, one-issue spec sessions with a content-time reaction check, the admin-token, security-finding and re-read-before-stating rules), and `reference/cutover.md`'s onboarding list says a new driver needs no pasted conventions (#1839).
+- `docs/identity/DEV-CONTAINER.md`'s *Adding a repo to this host* now carries the lessons of the first two-session cutover: the brief and the two logs with their line shapes and the trust rule, the reviewer evidence, the template PR's publisher (`wow-publish`), the required `verify / verify` and merge methods, the review-only cross-check warning, `-Sh`, a three-minute lock watch, the old-clone rule, the once-per-checkout `claude /login`, and the pin, `lanes` and `commit_route: api` PR before the first spec, lane or end of day; `reference/cutover.md`'s read-back paragraph says an ordinary PR merge fails the default-branch row and which `pr_merge` entries to judge, and its onboarding list gains the before-first-spec items (#1841).
+- Dependabot's two docker entries (`/.devcontainer` and `/scripts/identity/review`) are now one entry with one `images` group, so one PR bumps both base images and a release caught mid-publish no longer splits them across two PRs; `.github/dependabot.yml` also says the 7-day docker cooldown does not hold for these GHCR images (the registry gives no publication date) and that no delay replaces it (#1796).
+- `reference/conventions.md`'s *Merge method* section now names "Default to pull request title and description" for squash and merge commits, and says why trailers still reach the integration branch (ship writes them as the PR body's last paragraph under `PR_BODY`) and that they are only as trustworthy as the PR body (#1837).
 
 ### Fixed
 
@@ -35,13 +46,6 @@ the GitHub release notes.
 - The review-image workflow's verify-base step and the review-image suite's "exactly one FROM" check now count FROM lines in any case and after leading whitespace, with fixtures for a lowercase and an indented second stage; the suite is skipped for bash only in its verify-base fixtures, not as a whole; and the unreadable-ps1 and regular-file-destination refusal fixtures assert the exact refusal line, the latter without a listing comparison computed from its own path (#1809).
 - The `wow-admin` revoke and mint commands that `wow-admin`, `wow-preflight`, `wow-readback` and the installer print now name the identity home they apply to, as a quoted `WOW_HOME=` prefix, so they work as printed whatever `WOW_HOME` the shell exports; the two refusals about a copy under the tokens root keep the bare command (#1753). It applies once the host tools are reinstalled.
 - `/way-of-working:ship`'s `Expected red:` paragraph now goes into a new PR's body only when the squash message read is `COMMIT_MESSAGES` or `BLANK` (qualifying the Added line from #1815), ship prints the line on a run that makes no new commit, and `workflow-gap.sh` stops on a signal and reports a newline in a changed path as unreadable (#1821).
-
-### Changed
-
-- The driver's standing conventions now ship in `/way-of-working:lanes` (a fuller spec review, the handling of an escalated spec with a drafted answer, one-issue spec sessions with a content-time reaction check, the admin-token, security-finding and re-read-before-stating rules), and `reference/cutover.md`'s onboarding list says a new driver needs no pasted conventions (#1839).
-- `docs/identity/DEV-CONTAINER.md`'s *Adding a repo to this host* now carries the lessons of the first two-session cutover: the brief and the two logs with their line shapes and the trust rule, the reviewer evidence, the template PR's publisher (`wow-publish`), the required `verify / verify` and merge methods, the review-only cross-check warning, `-Sh`, a three-minute lock watch, the old-clone rule, the once-per-checkout `claude /login`, and the pin, `lanes` and `commit_route: api` PR before the first spec, lane or end of day; `reference/cutover.md`'s read-back paragraph says an ordinary PR merge fails the default-branch row and which `pr_merge` entries to judge, and its onboarding list gains the before-first-spec items (#1841).
-- Dependabot's two docker entries (`/.devcontainer` and `/scripts/identity/review`) are now one entry with one `images` group, so one PR bumps both base images and a release caught mid-publish no longer splits them across two PRs; `.github/dependabot.yml` also says the 7-day docker cooldown does not hold for these GHCR images (the registry gives no publication date) and that no delay replaces it (#1796).
-- `reference/conventions.md`'s *Merge method* section now names "Default to pull request title and description" for squash and merge commits, and says why trailers still reach the integration branch (ship writes them as the PR body's last paragraph under `PR_BODY`) and that they are only as trustworthy as the PR body (#1837).
 
 ## [0.41.0] — 2026-11-24
 
