@@ -292,8 +292,8 @@ folder is the plain `<repo>` clone.
    - `pr`: `title`, `body` (a file in the handoff folder) and `sha256` of it; the PR goes from the branch into the manifest's
      `base`, and `pr` needs `expect` `new`.
 
-   The check allows two per-repo values: the `FROM` line and the extras after it in the Dockerfile, and the token mount's
-   `OWNER/REPO` in `devcontainer.json`; every other byte equals the template's. A consumer-edited `.github/` file the template ships (a workflow
+   The check allows two per-repo values: the `FROM` line and the extras in the Dockerfile (they go after the template's own lines that follow its `FROM` line and before the final `USER` line, where the template's "Repo-specific extras go here" comment puts them), and the token mount's
+   `OWNER/REPO` in `devcontainer.json`; every other byte equals the template's, the template's lines after its `FROM` line included. A consumer-edited `.github/` file the template ships (a workflow
    with consumer regions) is refused in the same manifest, so it goes in a separate manifest of `.github/` entries without `template`.
    A failed or part-done run, one whose PR open or response check failed included, is started again, never finished by
    hand: the maintainer closes any PR open on the branch and deletes the branch in the browser, then the driver starts

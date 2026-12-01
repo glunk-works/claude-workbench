@@ -708,6 +708,38 @@ dfcase "a non-ASCII byte in the extras" 'non-ASCII' "$DFH1" "$DFH2" 'FROM r:1' "
 dfcase "a carriage return in the FROM line" 'control character' "$DFH1" "$DFH2" "FROM r:1$CR" 'RUN echo a' 'USER 1000:1000'
 dfcase "a heredoc in the extras whose name is the USER line" 'less-than sign' "$DFH1" "$DFH2" 'FROM r:1' 'RUN cat <<"USER 1000:1000"' 'USER 1000:1000'
 dfcase "a less-than sign split across a continuation" 'less-than sign' "$DFH1" "$DFH2" 'FROM r:1' 'RUN cat <\' '<EOF' 'USER 1000:1000'
+
+# --- #1856: the template's own lines after its FROM line are compared byte for byte; only the FROM line and the extras are free
+# a variant template whose lines after FROM hold a less-than sign (the shared template's guidance comment does), and a second whose lines after
+# FROM end in a line equal to the USER line
+TL1='# install: npm i <pkg>@<ver>'; TL2='ARG Y=2'
+tplvar; lines "$DFH1" "$DFH2" 'FROM tpl-base@sha256:0000' "$TL1" "$TL2" 'USER 1000:1000' >"$v/.devcontainer/Dockerfile"; vt=$v
+tplvar; lines "$DFH1" "$DFH2" 'FROM tpl-base@sha256:0000' 'USER 1000:1000' 'USER 1000:1000' >"$v/.devcontainer/Dockerfile"; vt2=$v
+# vcase <label> <pattern> <variant> <Dockerfile lines...>: a refusal against a variant template
+vcase() {
+  l=$1 pat=$2 tp=$3; shift 3
+  reset; newtpl; setdf "$@"; STUB_TPL=$tp pub; tref "$l" "$pat"
+}
+# vpass <label> <Dockerfile lines...>: a copy that matches the variant template
+vpass() {
+  l=$1; shift
+  reset; newtpl; setdf "$@"; STUB_TPL=$vt pub
+  assert_eq "$l: rc" 0 "$rc"
+  assert_eq "$l: one mint" 1 "$(grep -c -- '--perms contents=write,pull_requests=write,workflows=write' "$tmp/stub/admin.calls" || true)"
+  assert_eq "$l: matched the Dockerfile" 1 "$(cnt "$out" '^matched the template: .devcontainer/Dockerfile$')"
+}
+AFTER='differs from the template after the FROM line'
+vpass "the variant with only its FROM line changed" "$DFH1" "$DFH2" 'FROM r:1' "$TL1" "$TL2" 'USER 1000:1000'
+vpass "the variant with an extras line" "$DFH1" "$DFH2" 'FROM r:1' "$TL1" "$TL2" 'RUN echo ZZSTAGEDZZ' 'USER 1000:1000'
+vcase "a changed byte in a template line after the FROM line" "$AFTER" "$vt" "$DFH1" "$DFH2" 'FROM r:1' "$TL1" 'ARG Y=3' 'USER 1000:1000'
+vcase "a changed template comment after the FROM line" "$AFTER" "$vt" "$DFH1" "$DFH2" 'FROM r:1' '# install: npm i other' "$TL2" 'USER 1000:1000'
+vcase "an extras line between the FROM line and the template's lines after it" "$AFTER" "$vt" "$DFH1" "$DFH2" 'FROM r:1' 'RUN echo ZZSTAGEDZZ' "$TL1" "$TL2" 'USER 1000:1000'
+vcase "the template's lines after the FROM line left out" "$AFTER" "$vt" "$DFH1" "$DFH2" 'FROM r:1' 'RUN echo ZZSTAGEDZZ' 'USER 1000:1000'
+vcase "a less-than sign in the extras of the variant copy" 'less-than sign' "$vt" "$DFH1" "$DFH2" 'FROM r:1' "$TL1" "$TL2" 'RUN cat <x' 'USER 1000:1000'
+vcase "a less-than sign in the FROM line of the variant copy" 'less-than sign' "$vt" "$DFH1" "$DFH2" 'FROM r:<1' "$TL1" "$TL2" 'USER 1000:1000'
+vcase "a FROM line ending in a backslash, against the variant" 'FROM line ends in a backslash' "$vt" "$DFH1" "$DFH2" 'FROM r:1 \' "$TL1" "$TL2" 'USER 1000:1000'
+vcase "a FROM line ending in a backslash, two spaces and a tab, against the variant" 'FROM line ends in a backslash' "$vt" "$DFH1" "$DFH2" "FROM r:1 \\  $TAB" "$TL1" "$TL2" 'USER 1000:1000'
+vcase "a copy too short to hold the template's lines after the FROM line" "$AFTER" "$vt2" "$DFH1" "$DFH2" 'FROM r:1' 'USER 1000:1000'
 reset; newtpl; sed 's|tokens/acme/repo1,target|tokens/acme/other,target|' "$hd/dc.json" >"$hd/dc2.json"; mv "$hd/dc2.json" "$hd/dc.json"; restage dc.json; pub
 tref "a devcontainer.json with a different repo in the mount" 'differs from the template apart from the token'
 reset; newtpl; sed 's|"mounts"|"appPort": 3000, "mounts"|' "$hd/dc.json" >"$hd/dc2.json"; mv "$hd/dc2.json" "$hd/dc.json"; restage dc.json; pub
