@@ -24,6 +24,7 @@ the GitHub release notes.
 ### Added
 
 - `/way-of-working:ship` now prints an `Expected red:` line, and carries it into a new PR's body, naming the workflow files the branch's changes name but the branch's author left uncommitted (`workflow-gap.sh`) (#1815).
+- `wow-publish` publishes `.devcontainer/` and `.gitattributes` paths, deletes a file, opens the PR as the admin App when the manifest asks, and checks staged template files against the shared template at a tag on its default branch before the mint, so a cutover's template PR goes through it; it applies once the host tools are reinstalled (#1842).
 
 ### Fixed
 
