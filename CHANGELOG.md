@@ -35,6 +35,7 @@ the GitHub release notes.
 
 ### Changed
 
+- The driver's standing conventions now ship in `/way-of-working:lanes` (a fuller spec review, the handling of an escalated spec with a drafted answer, one-issue spec sessions with a content-time reaction check, the admin-token, security-finding and re-read-before-stating rules), and `reference/cutover.md`'s onboarding list says a new driver needs no pasted conventions (#1839).
 - `docs/identity/DEV-CONTAINER.md`'s *Adding a repo to this host* now carries the lessons of the first two-session cutover: the brief and the two logs with their line shapes and the trust rule, the reviewer evidence, the template PR's publisher (`wow-publish`), the required `verify / verify` and merge methods, the review-only cross-check warning, `-Sh`, a three-minute lock watch, the old-clone rule, the once-per-checkout `claude /login`, and the pin, `lanes` and `commit_route: api` PR before the first spec, lane or end of day; `reference/cutover.md`'s read-back paragraph says an ordinary PR merge fails the default-branch row and which `pr_merge` entries to judge, and its onboarding list gains the before-first-spec items (#1841).
 - Dependabot's two docker entries (`/.devcontainer` and `/scripts/identity/review`) are now one entry with one `images` group, so one PR bumps both base images and a release caught mid-publish no longer splits them across two PRs; `.github/dependabot.yml` also says the 7-day docker cooldown does not hold for these GHCR images (the registry gives no publication date) and that no delay replaces it (#1796).
 

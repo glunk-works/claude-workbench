@@ -4,7 +4,7 @@
 #
 # Usage: spec-issue.sh fetch <N> <out-dir>
 #
-# Who calls it: spec-task's *Fetch and check* step. Why it exists: that step was about thirty
+# Who calls it: spec-task's *Fetch and check* step and the lanes skill's *Hand over the spec command*. Why it exists: that step was about thirty
 # lines of shell inside SKILL.md, retyped by a model on every run and tested by nothing (#627
 # item 7, child (a) is #659). It is now one tested command, with fixtures, like the other bin/
 # predicates. The trust decisions did not change: the same reads, a stop on every input the

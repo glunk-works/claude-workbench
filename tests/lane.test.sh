@@ -944,6 +944,61 @@ for want in 'wow-driver: recheck-spec' 'wow-driver: merge-base' 'wow-driver: sto
   esac
 done
 
+# The driver's standing conventions (#1839): phrases the new text carries verbatim.
+for want in \
+  'bar the one in *Review the posted spec*, *Read the closing output* and *A lane reports a spec defect*' \
+  'read for the role check and, in *Read the closing output*, the finder' \
+  '`-Spec` takes exactly one issue number' \
+  'It hands the command over only when the output is a line beginning `ok`; on any other output it reports that output (or that none printed) and hands nothing over' \
+  'never reads the `issue.json` it leaves' \
+  'never judged by `updated_at`, which a comment or label also moves' \
+  'reported as the transcript says and never as verified' \
+  'each done-when condition is proved by a test or check the spec names and that the spec adds no scope that section does not account for' \
+  'Name each `.github/workflows/` path under *Files touched* as one the lane leaves for *Publishing a file the dev App cannot push*, and check that no text in the spec describes a security weakness' \
+  'List the spec'\''s *Files touched* paths for the maintainer, and say that overlap with other specs and live lanes is reported by *Group the milestone* after *start*, as today' \
+  'ending with a recommendation to approve or to revise, with the reasons' \
+  'runs `spec-find.sh find N <that temp file>`' \
+  'Unless it prints `escalated` with the outcome'\''s id the largest id on that line (compared as digit strings, the longer being larger, as the finder compares them), the driver reports the finder'\''s output and recommends nothing' \
+  'drafts the whole `spec-task-answer:` comment for the maintainer to edit before posting' \
+  'rest on the driver'\''s own check of the escalated comment'\''s findings' \
+  'the only value the drafted answer takes from the escalated comment, the closing output, a message or a transcript is the checked `ID` on its first line' \
+  'never drafts a `spec-task:` comment, plans or approves' \
+  'The driver never runs a tool that mints or reads an admin token, `wow-admin` and `wow-publish` among them; the maintainer runs each one' \
+  'anything posted or pushed to GitHub, the drafted answer included, names the change and never the weakness' \
+  'a merge state of `UNKNOWN` means GitHub has not finished computing it, not that the PR cannot merge' \
+  'check the number of rows returned is below the `--limit` it ran with'; do
+  case $skill_flat in
+    *"$want"*) echo "ok - lanes SKILL.md carries: $want" ;;
+    *) echo "FAIL - lanes SKILL.md lacks: $want" >&2; fail=1 ;;
+  esac
+done
+for gone in '-Spec N[,N...]' 'no step takes the comment'\''s text' 'Never drafts specs' 'never drafts a spec,'; do
+  case $skill_flat in
+    *"$gone"*) echo "FAIL - lanes SKILL.md still carries: $gone" >&2; fail=1 ;;
+    *) echo "ok - lanes SKILL.md no longer carries: $gone" ;;
+  esac
+done
+cutover_flat=$(tr '\n' ' ' <"$root_dir/plugins/way-of-working/reference/cutover.md" | sed 's/  */ /g')
+case $cutover_flat in
+  *'starts with `/way-of-working:resume` on the current plugin pin and takes its conventions from the plugin (`/way-of-working:lanes`); it needs no pasted conventions'*) echo "ok - cutover.md says a new driver needs no pasted conventions" ;;
+  *) echo "FAIL - cutover.md lacks the no-pasted-conventions bullet" >&2; fail=1 ;;
+esac
+workflow_flat=$(tr '\n' ' ' <"$root_dir/plugins/way-of-working/reference/workflow.md" | sed 's/  */ /g')
+for want in \
+  'also carries the driver'\''s standing rules (admin tokens, security findings, re-reading state before stating it) and the handling of an escalated spec, the drafted answer included' \
+  'It never drafts a `spec-task:` comment, starts a session, merges or approves'; do
+  case $workflow_flat in
+    *"$want"*) echo "ok - workflow.md carries: $want" ;;
+    *) echo "FAIL - workflow.md lacks: $want" >&2; fail=1 ;;
+  esac
+done
+# No host launcher short form (the aliases docs/identity/ defines) appears under plugins/.
+if grep -rIEw 'wowd|wowl|wowend' "$root_dir/plugins" >/dev/null 2>&1; then
+  echo "FAIL - a host launcher short form appears under plugins/" >&2; fail=1
+else
+  echo "ok - no host launcher short form under plugins/"
+fi
+
 # ---- prep, rollback ------------------------------------------------------------------------
 nc
 FX_GIT_FAIL=" worktree add "
