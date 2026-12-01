@@ -82,16 +82,25 @@ The prefix matches the commit `type` the branch will land as.
   atomic unit: it is reviewed, archived, and attributed to a finding as one thing, and
   you would never want to revert half of it. Squashing also means **every commit on the
   integration branch is known-green** — WIP commits inside a branch are never CI'd on
-  their own, only the PR head is. Keep the squash *message* set to the branch's commit
-  messages, so per-task rationale and the `Sprint:`/`Finding:` trailers survive in the
-  body and stay greppable.
-- **Set the squash *title* source to the PR title, not "PR title or commit details."**
-  With the default, a **single-commit PR silently uses the commit subject instead**,
-  bypassing the CI-validated PR title entirely. The `pr-title` gate is only real once
-  this is set.
+  their own, only the PR head is. Set the squash commit to **"Default to pull request
+  title and description"**: the title is the PR title and the message is the PR
+  description. The `Sprint:`/`Finding:` trailers still reach the integration branch under
+  it, because under that setting (`PR_BODY`) ship's PR-body step writes each spec trailer
+  on its own line as the PR body's final paragraph, so it lands in the squash commit's
+  body and stays greppable. The limit: the squash message is the PR body as it stands at
+  merge, which anyone with write access can edit after approval and which auto-merge's
+  head-commit pin does not cover, so a trailer there is only as trustworthy as the PR
+  body (`WB-D22` in `docs/decisions.md` says the PR body is less trustworthy than a
+  merged ledger commit).
+- **The squash *title* comes from the PR title, not "PR title or commit details."** The
+  setting in the bullet above already does this, so this is one consequence of it, not a
+  separate setting. The reason it matters: with the default, a **single-commit PR
+  silently uses the commit subject instead**, bypassing the CI-validated PR title
+  entirely. The `pr-title` gate is only real once the PR title is the source.
 - **Merge-commit (never squash) the long-lived integration branch into `main`.** Squashing
   that PR would collapse the entire multi-sprint effort into one commit and destroy the
-  history. This is the one deliberate exception to the default.
+  history. This is the one deliberate exception to the default. Its merge commit's message
+  setting is the same "Default to pull request title and description".
 - **Enable "automatically delete head branches."** A squash-merged branch is dead (its
   original commits are still "unmerged" against the new squashed commit and will
   conflict). Auto-deletion makes that structural rather than remembered — you cannot push
