@@ -299,7 +299,9 @@ here. The *Open the PR against `{pr_base}`* step also reads `pointers.sprint_pla
      written with the Write tool (`git commit -F`), never a heredoc or a double-quoted argument.
    - If commits are signed, a signing *timeout* usually means the host pinentry is waiting
      for input — answer it and re-run the commit; it is not a commit failure.
-   - **Expected red.** After the commit is made and before the *Push the branch* step, in one
+   - **Expected red.** On every ship run, a run that makes no new commit included, once HEAD
+     holds what this run pushes (after the commit when the run makes one, and on the branch's
+     HEAD as it stands when it makes none) and before the *Push the branch* step, in one
      Bash call, fetch `{pr_base}` into its remote-tracking ref the way this skill already fetches
      a branch, then run `workflow-gap.sh` with that ref, and print one line: `Expected red: none`
      for `none`; `Expected red: ` followed by the paths for a `missing` line, with a short clause
@@ -340,7 +342,10 @@ here. The *Open the PR against `{pr_base}`* step also reads `pointers.sprint_pla
    diff touches none of `{code_paths}`, note that the review gate is exempt for this PR.
    When the *Expected red* line named paths, the body carries the same `Expected red:` line, each
    path in backticks, as its own paragraph before any footer and before the spec trailer
-   paragraph that this step places last.
+   paragraph that this step places last, but only when the squash message read below printed
+   `COMMIT_MESSAGES` or `BLANK`: under `PR_BODY` or `unread` the body leaves the `Expected red:` paragraph out,
+   since a squash merge would write a line that is stale once the workflow files land into the
+   commit on the base. The printed `Expected red:` line is unchanged.
 
    **Read where the squash message comes from, before `gh pr create`** (new-PR path only; the
    existing-PR path makes no PR body write). One read:

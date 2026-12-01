@@ -62,4 +62,16 @@ if [ -n "$open_at" ] && [ -n "$title_at" ] && [ -n "$red_at" ] &&
    [ "$open_at" -lt "$red_at" ] && [ "$red_at" -lt "$title_at" ]; then ordered=yes; fi
 assert_eq "the Open the PR step names the Expected red: paragraph" yes "$ordered"
 
+every_at=$(grep -n -F -- 'On every ship run, a run that makes no new commit included' "$ship" | head -n 1 | cut -d: -f1)
+ordered=no
+if [ -n "$every_at" ] && [ -n "$commit_at" ] && [ -n "$push_at" ] &&
+   [ "$commit_at" -lt "$every_at" ] && [ "$every_at" -lt "$push_at" ]; then ordered=yes; fi
+assert_eq "the Expected red bullet runs on every ship run, between the commit and Push the branch steps" yes "$ordered"
+
+leave_at=$(grep -n -F -- 'under `PR_BODY` or `unread` the body leaves the `Expected red:` paragraph out' "$ship" | head -n 1 | cut -d: -f1)
+ordered=no
+if [ -n "$open_at" ] && [ -n "$title_at" ] && [ -n "$leave_at" ] &&
+   [ "$open_at" -lt "$leave_at" ] && [ "$leave_at" -lt "$title_at" ]; then ordered=yes; fi
+assert_eq "the Open the PR step leaves the Expected red: paragraph out under PR_BODY or unread" yes "$ordered"
+
 exit "$fail"
