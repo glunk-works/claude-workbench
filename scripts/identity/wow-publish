@@ -109,10 +109,12 @@
 # .gitattributes needs a blob at template/ plus its path, a delete entry's path must have none, and the tree must hold the template's
 # Dockerfile and devcontainer.json. Each file entry with a template blob is compared with the snapshot copy, never the handoff directory:
 #   .devcontainer/Dockerfile        the template holds exactly one FROM line (matching ^[[:space:]]*FROM[[:space:]] in any case) and a last line
-#                                   USER 1000:1000 after it. The copy holds exactly one FROM line, starts with the template's bytes before its
-#                                   FROM line with its own FROM line (any value) immediately after, then any extras, and ends with a newline and the
-#                                   template's last line. The FROM line and extras are ASCII with no control character but tab and no less-than sign,
-#                                   and the first line before the USER line that is not blank or a comment must not end in a backslash (Docker would
+#                                   USER 1000:1000 after it. The copy holds exactly one FROM line and is, in order: the template's bytes before its
+#                                   FROM line; its own FROM line (any value); the template's bytes after its FROM line up to its last line, byte for
+#                                   byte (empty when the USER line directly follows the FROM line); the extras (whole lines, any number, none needed);
+#                                   a newline and the template's last line. Only the FROM line and the extras are read by the character rules: ASCII
+#                                   with no control character but tab and no less-than sign. The FROM line must not end in a backslash, and the first
+#                                   line of the extras before the USER line that is not blank or a comment must not end in a backslash (Docker would
 #                                   continue it into the USER line).
 #   .devcontainer/devcontainer.json the template holds tokens/OWNER/REPO,target=/run/wow exactly once; the copy equals the template with that one string's
 #                                   OWNER/REPO replaced by the target repository's full_name; every other OWNER/REPO stays.
@@ -122,7 +124,7 @@
 # Limits: the template check is only as strong as who can create tags on the template repository's default branch, and the confirmation shows the ref and commit
 # so the maintainer can catch an older tag. A consumer-edited .github/ file the template ships (a workflow with consumer regions) is refused under template, so it
 # goes in a separate manifest of .github/ entries without template. A .gitattributes with rules beyond the template's, a devcontainer.json with an appPort, an
-# edited comment before the Dockerfile's FROM line, and a .devcontainer/ file the template does not ship are refused. A run whose manifest carries pr that
+# edited line anywhere in the Dockerfile other than its FROM line, and a .devcontainer/ file the template does not ship are refused. A run whose manifest carries pr that
 # published every entry but opened no PR, whose PR open or response check failed, or that stopped part way, is started again rather than resumed (step 7's
 # resume of a half-published branch stays for a manifest without pr): a PR the maintainer opened would have the only code owner as its author, who then cannot
 # approve it (the plugin's reference/cutover.md), so the maintainer closes any PR open on the branch and deletes the branch in the browser, then the driver writes
@@ -383,12 +385,26 @@ chk_dockerfile() {
   _fl=$(sed -n "${_tf}p" "$_x" | wc -c | tr -d ' ')
   _end=$((_size - _s - 1))
   [ "$_end" -ge $((_pre + _fl - 1)) ] || die "files[$_i].path: the copy's last line overlaps its FROM line"
-  tail -c +$((_pre + 1)) "$_x" >"$T/w/xt"
-  head -c $((_end - _pre)) "$T/w/xt" >"$T/w/xr"
+  # the template's own bytes after its FROM line, up to its final line, are compared byte for byte; only the FROM line and the extras are free
+  _tsize=$(wc -c <"$_t" | tr -d ' ')
+  _tfl=$(sed -n "${_tf}p" "$_t" | wc -c | tr -d ' ')
+  _ml=$((_tsize - _s - _pre - _tfl))
+  _xs=$((_pre + _fl + _ml))
+  [ "$((_end + 1))" -ge "$_xs" ] || die "files[$_i].path: the copy differs from the template after the FROM line"
+  tail -c +$((_pre + _tfl + 1)) "$_t" | head -c "$_ml" >"$T/w/tm"
+  tail -c +$((_pre + _fl + 1)) "$_x" | head -c "$_ml" >"$T/w/xm"
+  cmp -s "$T/w/tm" "$T/w/xm" || die "files[$_i].path: the copy differs from the template after the FROM line"
+  sed -n "${_tf}p" "$_x" >"$T/w/xl"
+  _el=$((_end - _xs))
+  [ "$_el" -ge 0 ] || _el=0
+  tail -c +$((_xs + 1)) "$_x" | head -c "$_el" >"$T/w/xe"
+  cat "$T/w/xl" "$T/w/xe" >"$T/w/xr"
   _bad=$(tr -d '\n' <"$T/w/xr" | LC_ALL=C tr -d '\t\040-\176' | wc -c | tr -d ' ')
   [ "$_bad" = 0 ] || die "files[$_i].path: the FROM line or the extras hold a control character other than tab, or a non-ASCII byte"
   if grep -a -q '<' "$T/w/xr"; then die "files[$_i].path: the FROM line or the extras hold a less-than sign"; fi
-  LC_ALL=C awk '{ if ($0 !~ /^[ \t]*$/ && $0 !~ /^[ \t]*#/) last = $0 } END { if (last ~ /\\[ \t]*$/) exit 1 }' "$T/w/xr" \
+  LC_ALL=C awk '{ if ($0 ~ /\\[ \t]*$/) exit 1 }' "$T/w/xl" \
+    || die "files[$_i].path: the FROM line ends in a backslash, which would continue it"
+  LC_ALL=C awk '{ if ($0 !~ /^[ \t]*$/ && $0 !~ /^[ \t]*#/) last = $0 } END { if (last ~ /\\[ \t]*$/) exit 1 }' "$T/w/xe" \
     || die "files[$_i].path: the line before the final USER line ends in a backslash, which would continue it"
 }
 # chk_devcontainer <template copy> <staged copy> <index>
