@@ -33,6 +33,7 @@ the GitHub release notes.
 - The launcher suite now runs at most 4 sections at once (`LAUNCH_TEST_JOBS`), retries a launcher run once on a native pwsh exit 134 or 139 at start-up, before any stub or git call, with a `RETRY - ` line, and `test-all.sh` runs it alone after the pool (#1814).
 - The review-image workflow's verify-base step and the review-image suite's "exactly one FROM" check now count FROM lines in any case and after leading whitespace, with fixtures for a lowercase and an indented second stage; the suite is skipped for bash only in its verify-base fixtures, not as a whole; and the unreadable-ps1 and regular-file-destination refusal fixtures assert the exact refusal line, the latter without a listing comparison computed from its own path (#1809).
 - The `wow-admin` revoke and mint commands that `wow-admin`, `wow-preflight`, `wow-readback` and the installer print now name the identity home they apply to, as a quoted `WOW_HOME=` prefix, so they work as printed whatever `WOW_HOME` the shell exports; the two refusals about a copy under the tokens root keep the bare command (#1753). It applies once the host tools are reinstalled.
+- `/way-of-working:ship`'s `Expected red:` paragraph now goes into a new PR's body only when the squash message read is `COMMIT_MESSAGES` or `BLANK` (qualifying the Added line from #1815), ship prints the line on a run that makes no new commit, and `workflow-gap.sh` stops on a signal and reports a newline in a changed path as unreadable (#1821).
 
 ### Changed
 

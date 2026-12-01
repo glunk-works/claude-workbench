@@ -4,7 +4,7 @@
 # uncommitted in the working tree (#1815).
 #
 # Each case builds a fresh repository with a `main` base and a `work` branch cut from it.
-# Permitted toolset: POSIX sh, plus git.
+# Permitted toolset: POSIX sh, plus git, chmod and grep (the static INT check).
 set -eu
 
 root_dir="$(cd "$(dirname "$0")/.." && pwd)"
@@ -111,10 +111,48 @@ git -C "$repo" checkout -q --orphan other; git -C "$repo" rm -rqf . ; echo o >"$
 git -C "$repo" branch -q unrelated
 git -C "$repo" checkout -q work
 assert_eq "no merge base" unreadable "$(run unrelated || true)"
+run unrelated >/dev/null || rc=$?; assert_eq "no merge base exits 1" 1 "${rc:-0}"; unset rc
 assert_eq "no merge base: stderr empty" "" "$(cat "$tmp/err")"
 mkdir "$tmp/plain"
 assert_eq "outside a work tree" unreadable "$(run main "$tmp/plain" || true)"
+run main "$tmp/plain" >/dev/null || rc=$?; assert_eq "outside a work tree exits 1" 1 "${rc:-0}"; unset rc
 assert_eq "outside a work tree: stderr empty" "" "$(cat "$tmp/err")"
+
+# 9b. a changed path holding a newline: unreadable (built with plumbing, the filesystem never sees it)
+fixture; work
+printf 'x\n' >"$repo/a.txt"; commit_all t
+printf '.github/workflows/nl.yml\n' >"$tmp/nlblob"; untracked_wf nl.yml
+blob=$(git -C "$repo" hash-object -w --stdin <"$tmp/nlblob")
+nlpath=$(printf 'a.txt\n.github/workflows/nl.yml')
+git -C "$repo" update-index --add --cacheinfo "100644,$blob,$nlpath"
+git -C "$repo" commit -q -m nl
+assert_eq "newline path" unreadable "$(run main || true)"
+run main >/dev/null || rc=$?; assert_eq "newline path exits 1" 1 "${rc:-0}"; unset rc
+assert_eq "newline path: stderr empty" "" "$(cat "$tmp/err")"
+
+# 9c. HUP and TERM during git diff-tree: exit 128+n after cleanup, nothing on stdout
+realgit=$(command -v git)
+for sig_rc in "TERM 143" "HUP 129"; do
+  sig=${sig_rc% *}; want=${sig_rc#* }
+  fixture; work
+  echo x >"$repo/a.txt"; commit_all t
+  wb="$tmp/wrap$n"; td="$tmp/td$n"; mkdir -p "$wb" "$td"
+  cat >"$wb/git" <<EOF
+#!/bin/sh
+if [ "\$1" = diff-tree ]; then kill -$sig "\$PPID"; fi
+exec "$realgit" "\$@"
+EOF
+  chmod +x "$wb/git"
+  rc=0
+  out=$(cd "$repo" && PATH="$wb:$PATH" TMPDIR="$td" sh "$script" main 2>"$tmp/err") || rc=$?
+  assert_eq "$sig during diff-tree exits $want" "$want" "$rc"
+  assert_eq "$sig during diff-tree: stdout empty" "" "$out"
+  assert_eq "$sig during diff-tree: temp directory removed" "" "$(ls -A "$td")"
+done
+unset rc
+
+# 9d. INT is checked statically (a suite run as a background job starts with INT ignored)
+assert_eq "script traps INT to exit 130" yes "$(grep -qF -- "trap 'exit 130' INT" "$script" && echo yes || echo no)"
 
 # 10. usage errors
 fixture; work
