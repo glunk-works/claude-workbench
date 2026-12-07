@@ -36,7 +36,7 @@
 #
 # The build context is bin/review/ as scripts/identity/install-host-tools.ps1 exports it:
 # this file plus exactly the files copied below.
-FROM ghcr.io/603-identity/devcontainer-base:4.888@sha256:e0dc0a64664d56926761b20474994bb4069552cad87390102e584a6a3fa872cb
+FROM ghcr.io/603-identity/devcontainer-base:4.904@sha256:005758b0a10a24bef4218dbe3bea3e1023aaa79d3e17d3f8dad3b2abd0360ca5
 
 # `claude` goes in /usr/local/bin, root-owned, not the native installer's per-user location:
 # that is writable state, where the session could replace the binary. Pinned by version and
