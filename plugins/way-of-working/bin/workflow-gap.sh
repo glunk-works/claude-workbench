@@ -19,7 +19,8 @@
 #   none                 no path is listed (exit 0)
 #   missing P1 P2 ...    the listed paths, sorted bytewise, each once, single-space separated (exit 0)
 #   unreadable           a git read failed: BASE not a commit, no merge base, not in a work tree (exit 1);
-#                        a changed path holding a newline also ends the run here (exit 1)
+#                        the newline count of the raw diff could not be read, or a changed path
+#                        holding a newline, also ends the run here (exit 1)
 # A wrong argument count, or a BASE that is empty or starts with `-`, prints a usage line on
 # stderr, nothing on stdout, and exits 2 before any git call. Git's stderr is never shown.
 # A HUP, INT or TERM stops the run after the temp directory is removed, exiting 129, 130 or 143
@@ -51,8 +52,11 @@ git diff-tree -r -z --no-renames --diff-filter=AM --raw "$mb" HEAD >"$tmp/raw" 2
 
 # With -z a newline byte appears only inside a path, and it would split that path across the
 # lines read below and desync the meta/path pairing: end the run unreadable instead.
-nlines=$(grep -a -c '' "$tmp/raw" 2>/dev/null || true)
-[ "${nlines:-0}" -le 1 ] || unreadable
+# grep exits 1 on an empty file (still printing 0); any other status, or no number, is a failed read.
+nlines=$(grep -a -c '' "$tmp/raw" 2>/dev/null); grc=$?
+case "$grc" in 0|1) ;; *) unreadable ;; esac
+case "$nlines" in ''|*[!0-9]*) unreadable ;; esac
+[ "$nlines" -le 1 ] || unreadable
 
 # --raw -z: ":<mode> <mode> <sha> <sha> <status>" NUL path NUL. Read the pairs (no path holds a
 # newline, checked above, so each record is one meta line and one path line).

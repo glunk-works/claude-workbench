@@ -4,7 +4,7 @@
 # uncommitted in the working tree (#1815).
 #
 # Each case builds a fresh repository with a `main` base and a `work` branch cut from it.
-# Permitted toolset: POSIX sh, plus git, chmod and grep (the static INT check).
+# Permitted toolset: POSIX sh, plus git, chmod and grep (the static INT check, a grep wrapper's pass-through).
 set -eu
 
 root_dir="$(cd "$(dirname "$0")/.." && pwd)"
@@ -153,6 +153,31 @@ unset rc
 
 # 9d. INT is checked statically (a suite run as a background job starts with INT ignored)
 assert_eq "script traps INT to exit 130" yes "$(grep -qF -- "trap 'exit 130' INT" "$script" && echo yes || echo no)"
+
+# 9e/9g. the newline count of the raw diff unreadable: grep -c exits 2, or prints nothing and exits 0
+realgrep=$(command -v grep)
+for mode in "9e 2" "9g 0"; do
+  id=${mode% *}; grc=${mode#* }
+  fixture; work
+  echo x >"$repo/a.txt"; commit_all t
+  wb="$tmp/gw$n"; mkdir -p "$wb"
+  cat >"$wb/grep" <<EOF
+#!/bin/sh
+for a in "\$@"; do [ "\$a" = -c ] && exit $grc; done
+exec "$realgrep" "\$@"
+EOF
+  chmod +x "$wb/grep"
+  rc=0
+  out=$(cd "$repo" && PATH="$wb:$PATH" sh "$script" main 2>"$tmp/err") || rc=$?
+  assert_eq "$id count grep status $grc: unreadable" unreadable "$out"
+  assert_eq "$id exits 1" 1 "$rc"
+  assert_eq "$id: stderr empty" "" "$(cat "$tmp/err")"
+done
+unset rc
+
+# 9f. no commits beyond the base: the raw diff is empty (count grep exits 1), still none
+fixture; work
+assert_eq "empty raw diff" none "$(run main)"
 
 # 10. usage errors
 fixture; work
