@@ -16,8 +16,10 @@
 #   passphrase       wrong or empty: exit 1, curl never called, no token file
 #   live token       refused while one is on file (curl uncalled); an expired one is replaced
 #   revoke           DELETE /installation/token with the token as bearer; a 401 removes the file, a 204 removes it only after a
-#                    GET /installation/repositories with the same token answers 401 (any other status on either call, or a
-#                    curl failure, keeps it and exits 1); each step prints its own line, never the token; no file is an error
+#                    GET /installation/repositories with the same token answers 401 (a read answering 200 is repeated after a 2-second
+#                    wait, three reads in all: 200-then-401 removes the file with one wait, 200 three times keeps it, a 500 or
+#                    a curl failure on a retry keeps it; any other status on the DELETE or a read, a curl failure, or a failed
+#                    wait keeps it and exits 1); each step prints its own line, never the token; no file is an error
 #                    (two failures are both named with their kept paths, a 204-then-200 failure keeps its advice to run again
 #                    beside a later 500, and a file rm cannot remove is kept, named with the remedy and exits 1 while the next token is
 #                    still tried; every closing line carries the wow-admin: prefix and a status failure names each file it keeps on a
@@ -108,6 +110,14 @@ if [ "$st" = CURLFAIL ]; then exit 7; fi
 printf '%s\n%s' "$STUB_BODY" "$st"
 STUB
 chmod +x "$tmp/bin/curl"
+# a stub `sleep` records each call's arguments and does not wait; STUB_SLEEP_FAIL makes it fail after recording (#1877)
+cat >"$tmp/bin/sleep" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$@" >>"$STUB_DIR/sleeps"
+[ -z "${STUB_SLEEP_FAIL:-}" ] || exit 1
+exit 0
+STUB
+chmod +x "$tmp/bin/sleep"
 real_openssl=$(command -v openssl)
 cat >"$tmp/bin/openssl" <<'STUB'
 #!/bin/sh
@@ -145,16 +155,17 @@ export STUB_BODY STUB_STATUS
 
 tokfile="$home/admin/acme/repo1/admin-token"
 legacyfile="$home/tokens/acme/repo1/admin-token"
-# q <status...>: the statuses the next curl calls answer, one each (a revoke makes a DELETE, then for a 204 a confirming read)
+# q <status...>: the statuses the next curl calls answer, one each (a revoke makes a DELETE, then for a 204 one to three confirming reads)
 q() { printf '%s\n' "$@" >"$tmp/stub/statuses"; }
 
 # run <cmd...>: runs with the stub curl first on PATH; sets rc, out (stdout+stderr).
 run() {
-  rm -f "$tmp/stub/calls" "$tmp/stub/acct" "$tmp/stub"/cfg.* "$tmp/stub"/argv.*
+  rm -f "$tmp/stub/calls" "$tmp/stub/acct" "$tmp/stub/sleeps" "$tmp/stub"/cfg.* "$tmp/stub"/argv.*
   rc=0
   out=$(PATH="$tmp/bin:$PATH" "$@" 2>&1) || rc=$?
 }
 calls() { if [ -f "$tmp/stub/calls" ]; then wc -l <"$tmp/stub/calls" | tr -d ' '; else echo 0; fi; }
+sleeps() { if [ -f "$tmp/stub/sleeps" ]; then wc -l <"$tmp/stub/sleeps" | tr -d ' '; else echo 0; fi; }
 acct_reads() { if [ -f "$tmp/stub/acct" ]; then wc -l <"$tmp/stub/acct" | tr -d ' '; else echo 0; fi; }
 sent() { sed -n 's/^data-binary = "\(.*\)"$/\1/p' "$tmp/stub/stdin" | sed 's/\\"/"/g'; }
 
@@ -242,21 +253,58 @@ assert_eq "revoke prints the DELETE step" 1 "$(printf '%s' "$out" | grep -c 'DEL
 assert_eq "revoke prints the read step" 1 "$(printf '%s' "$out" | grep -c 'GET /installation/repositories with the same token: HTTP 401' || true)"
 assert_eq "revoke prints the removed path" 1 "$(printf '%s' "$out" | grep -c "removed $tokfile" || true)"
 assert_eq "revoke prints no token" 0 "$(printf '%s' "$out" | grep -c "$TOKEN" || true)"
+assert_eq "revoke 204 then 401 makes no wait" 0 "$(sleeps)"
 [ ! -e "$tokfile" ] && ok || bad "revoke 204 then 401" "token file kept"
 
-# DELETE 204 then a read that answers 200: the token still works, so the file stays and the exit is 1
-put_own; q 204 200
+# DELETE 204 then reads that answer 200 every time (three reads in all, two 2-second waits): the file stays and the exit is 1
+put_own; q 204 200 200 200
 STUB_BODY= run sh "$admin" acme/repo1 --revoke
 assert_eq "revoke 204 then 200 rc" 1 "$rc"
+assert_eq "revoke 204 then 200 makes the DELETE and three reads" 4 "$(calls)"
+assert_eq "revoke 204 then 200 waits twice" 2 "$(sleeps)"
+assert_eq "revoke 204 then 200 waits 2 seconds each time" "2 2" "$(tr '\n' ' ' <"$tmp/stub/sleeps" | sed 's/ $//')"
+assert_eq "revoke 204 then 200 prints three read lines" 3 "$(printf '%s' "$out" | grep -c 'GET /installation/repositories with the same token: HTTP 200' || true)"
 [ -e "$tokfile" ] && ok || bad "revoke 204 then 200" "token file removed"
 assert_eq "revoke 204 then 200 names the read status" 1 "$(printf '%s' "$out" | grep -c 'confirming read answered HTTP 200' || true)"
 assert_eq "revoke 204 then 200 says to run the revoke again" 1 "$(printf '%s' "$out" | grep -Fc "run WOW_HOME='$home' wow-admin acme/repo1 --revoke again" || true)"
 assert_eq "revoke 204 then 200 prints no token" 0 "$(printf '%s' "$out" | grep -c "$TOKEN" || true)"
+# a read that answers 200 and then 401: confirmed after one wait
+put_own; q 204 200 401
+STUB_BODY= run sh "$admin" acme/repo1 --revoke
+assert_eq "revoke 204-200-401 rc" 0 "$rc"
+assert_eq "revoke 204-200-401 makes three calls" 3 "$(calls)"
+assert_eq "revoke 204-200-401 waits once, 2 seconds" "1 2" "$(sleeps) $(sed -n 1p "$tmp/stub/sleeps")"
+assert_eq "revoke 204-200-401 says it revoked" 1 "$(printf '%s' "$out" | grep -c 'revoked the admin token for acme/repo1' || true)"
+assert_eq "revoke 204-200-401 the retry carries the same token" 1 "$(grep -c "^header = \"Authorization: Bearer $TOKEN\"" "$tmp/stub/cfg.3")"
+[ ! -e "$tokfile" ] && ok || bad "revoke 204-200-401" "token file kept"
+# a retry that answers neither 200 nor 401 ends the reads at once
+put_own; q 204 200 500
+STUB_BODY= run sh "$admin" acme/repo1 --revoke
+assert_eq "revoke 204-200-500 single token rc" 1 "$rc"
+assert_eq "revoke 204-200-500 single token makes three calls" 3 "$(calls)"
+assert_eq "revoke 204-200-500 single token waits once" 1 "$(sleeps)"
+assert_eq "revoke 204-200-500 single token names HTTP 500" 1 "$(printf '%s' "$out" | grep -c 'confirming read answered HTTP 500' || true)"
+[ -e "$tokfile" ] && ok || bad "revoke 204-200-500 single token" "token file removed"
+# a first read answering 500 makes no wait
+put_own; q 204 500
+STUB_BODY= run sh "$admin" acme/repo1 --revoke
+assert_eq "revoke 204-500 rc" 1 "$rc"
+assert_eq "revoke 204-500 makes two calls" 2 "$(calls)"
+assert_eq "revoke 204-500 makes no wait" 0 "$(sleeps)"
+[ -e "$tokfile" ] && ok || bad "revoke 204-500" "token file removed"
+# a curl failure on a retry is the curl failure on the confirming read
+put_own; q 204 200 CURLFAIL
+STUB_BODY= run sh "$admin" acme/repo1 --revoke
+assert_eq "revoke 204-200-curlfail rc" 1 "$rc"
+assert_eq "revoke 204-200-curlfail makes three calls" 3 "$(calls)"
+assert_eq "revoke 204-200-curlfail says curl failed on the confirming read" 1 "$(printf '%s' "$out" | grep -c 'curl failed on the confirming read' || true)"
+[ -e "$tokfile" ] && ok || bad "revoke 204-200-curlfail" "token file removed"
 # a DELETE 401 removes the file with no second request
 put_own
 STUB_BODY='{"message":"Bad credentials"}' STUB_STATUS=401 run sh "$admin" acme/repo1 --revoke
 assert_eq "revoke 401 rc" 0 "$rc"
 assert_eq "revoke 401 makes no second request" 1 "$(calls)"
+assert_eq "revoke 401 makes no wait" 0 "$(sleeps)"
 assert_eq "revoke 401 says it was already expired or revoked" 1 "$(printf '%s' "$out" | grep -c 'was already expired or revoked' || true)"
 [ ! -e "$tokfile" ] && ok || bad "revoke 401" "token file kept"
 # a DELETE 500 keeps the file and exits 1
@@ -708,16 +756,31 @@ assert_eq "revoke two 500s never prints a token" 0 "$(printf '%s\n' "$out" | gre
 h=$(newhome fail-unconfirmed-then-500)
 put_tok "$h/tokens/acme/repo1/admin-token" "$TOKEN"
 put_tok "$h/admin/acme/repo1/admin-token" "$TOKEN2"
-q 204 200 500; STUB_BODY= revoke_in "$h"
+q 204 200 200 200 500; STUB_BODY= revoke_in "$h"
 rm -f "$tmp/stub/statuses"
 assert_eq "revoke 204-200-500: rc" 1 "$rc"
-assert_eq "revoke 204-200-500: three calls" 3 "$(calls)"
+assert_eq "revoke 204-200-500: five calls" 5 "$(calls)"
 assert_eq "revoke 204-200-500 keeps the advice to run again" 1 "$(printf '%s\n' "$out" | grep -Fc "run WOW_HOME='$h' wow-admin acme/repo1 --revoke again" || true)"
 assert_eq "revoke 204-200-500 puts the advice on a prefixed line" 1 "$(printf '%s\n' "$out" | grep -c "^wow-admin: .*run WOW_HOME='$h' wow-admin acme/repo1 --revoke again" || true)"
 assert_eq "revoke 204-200-500 names the legacy kept path on its own line" 1 "$(printf '%s\n' "$out" | grep -Fxc "wow-admin: kept $h/tokens/acme/repo1/admin-token" || true)"
 assert_eq "revoke 204-200-500 names the own kept path on its own line" 1 "$(printf '%s\n' "$out" | grep -Fxc "wow-admin: kept $h/admin/acme/repo1/admin-token" || true)"
 assert_eq "revoke 204-200-500 names the own token's failure" 1 "$(printf '%s\n' "$out" | grep -c "GitHub answered HTTP 500" || true)"
 [ -e "$h/tokens/acme/repo1/admin-token" ] && [ -e "$h/admin/acme/repo1/admin-token" ] && ok || bad "revoke 204-200-500" "a file was removed"
+# a failed wait after an earlier token's failure: the earlier failure is printed, then the wait's own message, and both files are kept
+h=$(newhome fail-wait)
+put_tok "$h/tokens/acme/repo1/admin-token" "$TOKEN"
+put_tok "$h/admin/acme/repo1/admin-token" "$TOKEN2"
+q 500 204 200; STUB_SLEEP_FAIL=1; export STUB_SLEEP_FAIL
+STUB_BODY= revoke_in "$h"
+unset STUB_SLEEP_FAIL
+rm -f "$tmp/stub/statuses"
+assert_eq "revoke failed wait: rc" 1 "$rc"
+assert_eq "revoke failed wait: three calls" 3 "$(calls)"
+assert_eq "revoke failed wait: one wait" 1 "$(sleeps)"
+[ -e "$h/tokens/acme/repo1/admin-token" ] && [ -e "$h/admin/acme/repo1/admin-token" ] && ok || bad "revoke failed wait" "a file was removed"
+assert_eq "revoke failed wait prints the earlier token's failure" 1 "$(printf '%s\n' "$out" | grep -c '^wow-admin: GitHub answered HTTP 500' || true)"
+assert_eq "revoke failed wait prints the earlier token's kept line" 1 "$(printf '%s\n' "$out" | grep -Fxc "wow-admin: kept $h/tokens/acme/repo1/admin-token" || true)"
+assert_eq "revoke failed wait prints its own message" 1 "$(printf '%s\n' "$out" | grep -c '^wow-admin: the wait before the confirming read failed' || true)"
 # a first token's DELETE answering 500, then the second token's curl failing (on the DELETE, then on the confirming read): both failures are printed, each prefixed
 for case_q in "500 CURLFAIL:DELETE" "500 204 CURLFAIL:confirming read"; do
   qs=${case_q%%:*}; lbl=${case_q#*:}
