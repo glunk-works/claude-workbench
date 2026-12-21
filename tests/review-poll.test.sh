@@ -73,6 +73,15 @@ if [ "$method" = DELETE ] && [ "$path" = installation/token ]; then
   printf '%s\n' "$GH_TOKEN" >>"$S/revoked"
   exit 0
 fi
+# A case with a lockprobe file backdates the poll lock 30 minutes on the open-PR list and records
+# on the next commit-status read whether it is older than 20 minutes then.
+if [ -e "$S/lockprobe" ]; then
+  case $path in
+    repos/o/r/pulls\?state=open) touch -d "@$(( $(date +%s) - 1800 ))" "$WOW_HOME/review-state/.poll-lock" ;;
+    repos/o/r/commits/*/status)
+      if [ -n "$(find "$WOW_HOME/review-state/.poll-lock" -prune -mmin +20 2>/dev/null)" ]; then echo old >>"$S/lockprobe.out"; else echo fresh >>"$S/lockprobe.out"; fi ;;
+  esac
+fi
 fx="$S/gh/$(printf '%s' "$path" | tr '/?#=&' '_____')"
 if [ -e "$fx.fail" ]; then echo "HTTP 500" >&2; exit 1; fi
 if [ ! -e "$fx" ]; then echo "HTTP 404 $path" >&2; exit 1; fi
@@ -241,6 +250,26 @@ assert_eq "a stale poll lock: exit 0" 0 "$rc"
 assert_eq "a stale poll lock: the run proceeds" "o/r 7" "$(cat "$STUB/review.calls")"
 check "a stale poll lock: cleared in the log" has "$home/$log" "cleared a stale poll lock"
 check "a finished run leaves no lock" test ! -e "$home/review-state/.poll-lock"
+
+new_case; addpr o r 7 "$SHA1" false success none
+mkdir -p "$home/review-state/.poll-lock"; touch -d "@$(( $(date +%s) - 1800 ))" "$home/review-state/.poll-lock"; runp
+assert_eq "a lock 30 minutes old: exit 0" 0 "$rc"
+assert_eq "a lock 30 minutes old: the head launched" "o/r 7" "$(cat "$STUB/review.calls")"
+check "a lock 30 minutes old: cleared in the log" has "$home/$log" "cleared a stale poll lock"
+check "a lock 30 minutes old: no lock left" test ! -e "$home/review-state/.poll-lock"
+
+new_case; addpr o r 7 "$SHA1" false success none
+mkdir -p "$home/review-state/.poll-lock"; touch -d "@$(( $(date +%s) - 600 ))" "$home/review-state/.poll-lock"; runp
+assert_eq "a lock 10 minutes old: exit 0" 0 "$rc"
+assert_eq "a lock 10 minutes old: no mint" 0 "$(lines "$STUB/mint.calls")"
+assert_eq "a lock 10 minutes old: no review" 0 "$(reviews)"
+check "a lock 10 minutes old: logged" has "$home/$log" "a poll is running"
+
+# the gather refreshes the lock: the stub backdates it on the open-PR list, and the next status read sees it fresh
+new_case; addpr o r 7 "$SHA1" false success none; : >"$STUB/lockprobe"; runp
+assert_eq "the gather refreshes the lock: exit 0" 0 "$rc"
+check "the gather refreshes the lock: a status read was probed" test -s "$STUB/lockprobe.out"
+check "the gather refreshes the lock: never older than 20 minutes at a status read" nothas "$STUB/lockprobe.out" old
 
 new_case; addpr o r 7 "$SHA1" false success none
 yq -i '.identities = null' "$STUB/gh/repos_o_r_contents_.ai_project.yml"; runp
