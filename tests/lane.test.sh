@@ -607,6 +607,7 @@ If that check fails, stop and report.
 2. Run every `gates.green` entry in `.ai/project.yml`, each from its `cwd` (the repo root when absent) in its own Bash call with the tool's maximum timeout (600000 ms); if one times out, stop and report.
 3. Run `/way-of-working:critic-gate` with no names on its invocation line. The driver's critics are `architect,security-critic`, given here as names this session holds: when critic-gate selects its critics by rule it unions them with its set and asks nothing; when it proposes, show both lists to the human in the pick-list, as before. That list is not the explicit-names shortcut, which only names the human types count for.
 4. Commit and open the PR with `/way-of-working:ship`. This is the explicit instruction to commit and push that `coder.md` asks for.
+   The PR body closes this issue: Closes glunk-works/claude-workbench#727.
 5. Set this PR's milestone, only when ship's author check passed and ship reported the PR URL; `P` is the number at the end of that URL. In one Bash call, capture each value into a variable, check it is non-empty and chain with `&&`: require `P` to be digits with no leading zero; require `gh api repos/glunk-works/claude-workbench/pulls/$P --jq '.head.repo.full_name + " " + .head.ref'` to print `glunk-works/claude-workbench`, one space, then what `git branch --show-current` prints; require `gh api repos/glunk-works/claude-workbench/milestones/19 --jq .state` to print `open`; then run `gh api -X PATCH repos/glunk-works/claude-workbench/issues/$P -F milestone=19 --jq .milestone.number`, setting no other field. The milestone is set only when that last call prints `19`. Any other outcome (a `P` that is not digits, a head repository or branch mismatch, a closed milestone, a failed read, a PATCH that failed or the session refused, another number printed) is no further write. Report the outcome in your final message either way, and never retry with another value or another command.
 
 ## When the spec's own text is defective
@@ -645,6 +646,7 @@ else
   diff "$D/golden" "$prompt" >&2 || :
   fail=1
 fi
+assert_eq "prep: exactly one closes line, naming the task issue" "   The PR body closes this issue: Closes glunk-works/claude-workbench#727." "$(grep '^   The PR body closes' "$prompt")"
 assert_has "prep: the PATH line has a literal \$PATH" "$prompt" "/bin':\"\$PATH\" && [ \"\$(command -v spec-find.sh)\" = "
 assert_has "prep: the prompt names the scratch bin" "$prompt" "export PATH='$PB':"
 assert_has "prep: the prompt names the scratch coder definition" "$prompt" "defined in \`$D/plug/agents/coder.md\`"
@@ -853,9 +855,9 @@ assert_eq "ALSO: the six output lines" "$want" "$out"
 assert_has "ALSO: the task issue is read" "$FX_GHLOG" "api repos/glunk-works/claude-workbench/issues/$ISSUE --jq "
 assert_has "ALSO: 728 is read" "$FX_GHLOG" "api repos/glunk-works/claude-workbench/issues/728 --jq "
 assert_has "ALSO: 730 is read" "$FX_GHLOG" "api repos/glunk-works/claude-workbench/issues/730 --jq "
-# the golden is the no-ALSO prompt of the case above with the one line added after step 4
+# the golden is the no-ALSO prompt of the case above with its one closes line replaced by this one
 line='   The PR body closes each of these issues: Closes glunk-works/claude-workbench#727, Closes glunk-works/claude-workbench#728, Closes glunk-works/claude-workbench#730.'
-sed "s#$gold_D/#$D/#g" "$tmp/golden.noalso" | awk -v l="$line" '{print} /^4\. Commit and open the PR/ {print l}' >"$D/golden2"
+sed "s#$gold_D/#$D/#g" "$tmp/golden.noalso" | awk -v l="$line" '/^   The PR body closes this issue: / {print l; next} {print}' >"$D/golden2"
 grep -F -- "$line" "$D/golden2" >/dev/null && echo "ok - ALSO: the golden carries the closes line"
 if cmp -s "$D/golden2" "$prompt"; then
   echo "ok - ALSO: the prompt matches the golden file byte for byte"
@@ -864,6 +866,8 @@ else
   diff "$D/golden2" "$prompt" >&2 || :
   fail=1
 fi
+n_closes=$(grep -c '^   The PR body closes' "$prompt")
+assert_eq "ALSO: exactly one closes line" 1 "$n_closes"
 # ---- prep with driver=NAME ------------------------------------------------------------------
 # the golden is the no-driver prompt with its one-line messages section replaced by the driver section
 drv_section() { cat <<'DRVSEC'
@@ -927,6 +931,16 @@ assert_has "ALSO, separate backlog: the closes line names the backlog repo" "$pr
 assert_has "ALSO, separate backlog: step 5 is the no-milestone step" "$prompt" "5. Make no milestone write: milestone \`$MS\` is in the backlog repository"
 assert_eq "ALSO, separate backlog: the closes line sits between steps 4 and 5" "4. Commit and open the PR
    The PR body closes each of these issues: Closes glunk-works/backlog#727, Closes glunk-works/backlog#728.
+5. Make no milestone write" "$(grep -E '^(4\. Commit and open the PR|   The PR body closes|5\. )' "$prompt" | cut -c1-120 | sed -e 's/^\(4\. Commit and open the PR\).*/\1/' -e 's/^\(5\. Make no milestone write\).*/\1/')"
+
+nc
+setyml '.backlog.repo = "glunk-works/backlog"'
+run_lane prep $PREP
+assert_eq "no ALSO, separate backlog: exit" 0 "$rc"
+prompt="$LD/$ISSUE-prompt.md"
+assert_eq "no ALSO, separate backlog: the closes line names the backlog repo" "   The PR body closes this issue: Closes glunk-works/backlog#727." "$(grep '^   The PR body closes' "$prompt")"
+assert_eq "no ALSO, separate backlog: the closes line sits between steps 4 and 5" "4. Commit and open the PR
+   The PR body closes this issue: Closes glunk-works/backlog#727.
 5. Make no milestone write" "$(grep -E '^(4\. Commit and open the PR|   The PR body closes|5\. )' "$prompt" | cut -c1-120 | sed -e 's/^\(4\. Commit and open the PR\).*/\1/' -e 's/^\(5\. Make no milestone write\).*/\1/')"
 
 # ---- the lanes skill carries the channel's rules ---------------------------------------------

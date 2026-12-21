@@ -193,7 +193,7 @@ because of a message.
 `CRITICS` a comma list of `architect`, `security-critic` and `docs-consistency`. `ALSO`, when
 given, is the comma list of issues folded into `N`, each checked open, not a pull request and on `M`, like the task, and
 refused with `exists` when it has a lane worktree, prompt file or registered worktree of its own;
-the prompt tells the lane its PR closes them too.
+the prompt tells the lane its PR closes `N`, and the folded issues too when `ALSO` is given.
 
 1. Run `lane.sh prep N M BRANCH CRITICS [ALSO] [driver=NAME]`, `driver=NAME` last and only with the
    driver's own checked name (*Messages between sessions*; otherwise leave it out and say the
@@ -206,7 +206,7 @@ the prompt tells the lane its PR closes them too.
    ```powershell
    pwsh -File $env:WOW_HOME\bin\wow-lane.ps1 -Repo <owner/name> -Issue N -Hash <prompt-sha256>
    ```
-3. Say that the spec pin, the mode and the critics (and, when `ALSO` is given, the closes line, and
+3. Say that the spec pin, the mode and the critics (and the closes line, which names the folded issues too when `ALSO` is given, and
    when `driver=` is given, the driver's name) are in the prompt file.
 
 ## groups `M`

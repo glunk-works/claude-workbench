@@ -25,7 +25,8 @@
 #            once, so uncommitted changes are discarded, but a locked worktree still stops `dirty`
 #   ALSO     optional: a comma list of the issue numbers folded into N, each digits with no
 #            leading zero, none empty, none repeated, none equal to N; each is checked like N
-#            and the prompt tells the lane its PR closes them too; each is also
+#            and the prompt tells the lane its PR closes them too (the closes line is always
+#            written: it names N, and these too when ALSO is given); each is also
 #            refused (`exists`) when it has a lane of its own
 #   driver=NAME  optional, last: the driver session's name (the `This session is NAME` line of
 #            Claude Code's ListAgents tool), checked as a whole string: a first character from
@@ -555,8 +556,8 @@ emit_prompt_sed() {
 
 # The prompt is quoted heredocs, each through the same sed expressions, the fifth step and the
 # messages section chosen in between: the chosen text is sed's input like the rest of the template,
-# never a replacement string. The closes line (ALSO given) is printed, never a sed replacement string, since `#` is
-# sed's delimiter. Every part must succeed (the caller's `||` turns set -e off), so a failed early part
+# never a replacement string. The closes line (always written: it names the task issue, and the folded issues too when ALSO is
+# given) is printed, never a sed replacement string, since `#` is sed's delimiter. Every part must succeed (the caller's `||` turns set -e off), so a failed early part
 # cannot leave a truncated prompt that reads as success.
 emit_prompt() {
   emit_prompt_sed <<'PROMPT' || return 1
@@ -594,6 +595,8 @@ PROMPT
       ep_rest=${ep_rest#*,}
     done
     printf '   The PR body closes each of these issues: %s.\n' "$ep_list" || return 1
+  else
+    printf '   The PR body closes this issue: Closes %s#%s.\n' "$BACKLOG" "$N" || return 1
   fi
   if [ "$BACKLOG" = "$NAME" ]; then
     emit_prompt_sed <<'MILESTONEWRITE' || return 1

@@ -528,7 +528,7 @@ only `/workspace`, and its `.git` file names a host path.
   `origin/<pr_base>` with `--no-track` (so nothing pushes to `main` by accident), and writes
   `N-prompt.md` in the lanes directory outside the worktree. The prompt names the task and milestone (the
   container clone has no `.ai/state.json`, so `coder.md`'s checks need them named), the installed
-  plugin's `agents/coder.md`, the spec pin (`PIN_ID`, `PIN_UP`), the mode, the critics, the closes line when `ALSO` is given, the section on a defect in the spec's own text, the lane rules,
+  plugin's `agents/coder.md`, the spec pin (`PIN_ID`, `PIN_UP`), the mode, the critics, the closes line (the task issue, and the folded issues when `ALSO` is given), the section on a defect in the spec's own text, the lane rules,
   the messages section (with `driver=NAME`, the driver's session name, the three pointer lines a lane accepts from it and the rule that a lane sends it its outcome lines; without, one line saying the lane sends no message and acts on none from a peer session)
   and a `PATH` line that puts the installed plugin's `bin/` first. It never holds issue or
   comment text. It prints `worktree=`, `branch=`, `found=`, `milestone=`, `prompt=` and

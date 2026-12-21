@@ -21,6 +21,10 @@ the GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- `lane.sh prep` now always writes the closing line for the lane's own task issue, so a lane with no folded issues no longer leaves its PR's closing reference to the lane's own wording (#1869).
+
 ## [0.42.0] — 2026-12-01
 
 **⚠️ Migration** — no `.ai/project.yml` needs a change on this bump. Reinstall the host tools in every home for `wow-publish`'s template route (#1842) and the host-tool fixes below; a cutover's template PR also needs #1856's Dockerfile fix to `wow-publish`, which applies once the host tools are reinstalled from a commit that includes it.
