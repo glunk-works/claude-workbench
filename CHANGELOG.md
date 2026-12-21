@@ -21,6 +21,10 @@ the GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- `wow-review-poll` clears a poll lock left by a killed poll after 20 minutes instead of 240, and its gather now refreshes the lock at the start of each repo and each PR row; it takes effect once the host tools are reinstalled (#1868).
+
 ## [0.42.0] — 2026-12-01
 
 **⚠️ Migration** — no `.ai/project.yml` needs a change on this bump. Reinstall the host tools in every home for `wow-publish`'s template route (#1842) and the host-tool fixes below; a cutover's template PR also needs #1856's Dockerfile fix to `wow-publish`, which applies once the host tools are reinstalled from a commit that includes it.
