@@ -92,9 +92,9 @@ The prefix matches the commit `type` the branch will land as.
   head-commit pin does not cover, so a trailer there is only as trustworthy as the PR
   body (`WB-D22` in `docs/decisions.md` says the PR body is less trustworthy than a
   merged ledger commit).
-- **The squash *title* comes from the PR title, not "PR title or commit details."** The
+- **The squash *title* comes from the PR title, not the "Default message" option.** The
   setting in the bullet above already does this, so this is one consequence of it, not a
-  separate setting. The reason it matters: with the default, a **single-commit PR
+  separate setting. The reason it matters: with the "Default message" option (GitHub's docs: the commit title and message when the PR has one commit), a **single-commit PR
   silently uses the commit subject instead**, bypassing the CI-validated PR title
   entirely. The `pr-title` gate is only real once the PR title is the source.
 - **Merge-commit (never squash) the long-lived integration branch into `main`.** Squashing

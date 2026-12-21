@@ -21,6 +21,10 @@ the GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- `workflow-gap.sh` ends `unreadable` when the newline count of its raw diff cannot be read, instead of reading it as zero; the Merge method section quotes GitHub's "Default message" option instead of "PR title or commit details." (#1866).
+
 ## [0.42.0] — 2026-12-01
 
 **⚠️ Migration** — no `.ai/project.yml` needs a change on this bump. Reinstall the host tools in every home for `wow-publish`'s template route (#1842) and the host-tool fixes below; a cutover's template PR also needs #1856's Dockerfile fix to `wow-publish`, which applies once the host tools are reinstalled from a commit that includes it.
