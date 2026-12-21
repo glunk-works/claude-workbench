@@ -21,6 +21,10 @@ the GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+
+- `wow-admin --revoke` now repeats a confirming read that answers 200 after a 2-second wait, up to three reads, before it reports the revoke unconfirmed (#1877); it applies once the host tools are reinstalled.
+
 ## [0.42.0] — 2026-12-01
 
 **⚠️ Migration** — no `.ai/project.yml` needs a change on this bump. Reinstall the host tools in every home for `wow-publish`'s template route (#1842) and the host-tool fixes below; a cutover's template PR also needs #1856's Dockerfile fix to `wow-publish`, which applies once the host tools are reinstalled from a commit that includes it.
