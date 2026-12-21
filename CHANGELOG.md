@@ -24,6 +24,7 @@ the GitHub release notes.
 ### Fixed
 
 - `workflow-gap.sh` ends `unreadable` when the newline count of its raw diff cannot be read, instead of reading it as zero; the Merge method section quotes GitHub's "Default message" option instead of "PR title or commit details." (#1866).
+- `wow-review-poll` clears a poll lock left by a killed poll after 20 minutes instead of 240, and its gather now refreshes the lock at the start of each repo and each PR row; it takes effect once the host tools are reinstalled (#1868).
 
 ## [0.42.0] — 2026-12-01
 

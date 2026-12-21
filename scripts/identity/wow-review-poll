@@ -46,6 +46,11 @@
 # After a stop code the launches already in flight run to their own end (or bound), each exit is
 # logged, and the run exits 0 as usual.
 #
+# The poll lock. A live poll refreshes it on every wait pass, before each launch and through the
+# gather (at the start of each repo's gather and of each PR row); a lock untouched for more than 20
+# minutes is cleared as stale, so a poll killed without its EXIT trap blocks the next polls for
+# about 20 minutes.
+#
 # Signals. On HUP, INT or TERM the poller launches nothing more, revokes its token, waits for the
 # launches in flight under the same bound, and only then removes the run directory and the poll lock.
 #
@@ -247,7 +252,7 @@ take_lock() {
   return 1
 }
 if ! take_lock; then
-  if [ -n "$(find "$LOCK" -prune -mmin +240 2>/dev/null)" ]; then
+  if [ -n "$(find "$LOCK" -prune -mmin +20 2>/dev/null)" ]; then
     mv "$LOCK" "$LOCK.stale.$ID" 2>/dev/null && rm -rf "$LOCK.stale.$ID"
     logp "cleared a stale poll lock"
     take_lock || { logp "a poll is running"; exit 0; }
@@ -285,6 +290,7 @@ nl='
 # Every failure logs and returns 0 (this repo is skipped for this tick); a return never aborts the run.
 gather_repo() { # gather_repo <owner/name>
   repo=$1
+  touch_lock
   : >"$RUN/heads"
   owner=${repo%%/*} name=${repo#*/}
   sh "$here/wow-review-mint" "$name" --read --out "$RUN/session-token" >/dev/null 2>&1 \
@@ -318,6 +324,7 @@ gather_repo() { # gather_repo <owner/name>
   gh_api --paginate "repos/$repo/pulls?state=open" --jq '.[] | [.number, .draft, .head.sha, .base.ref] | @tsv' >"$RUN/prs" 2>/dev/null \
     || { logp "$repo: cannot list the open PRs"; return 0; }
   while IFS="$tab" read -r num draft sha base <&3 || [ -n "${num:-}" ]; do
+    touch_lock
     num=$(printf '%s' "$num" | tr -d '\r'); draft=$(printf '%s' "$draft" | tr -d '\r')
     sha=$(printf '%s' "$sha" | tr -d '\r'); base=$(printf '%s' "$base" | tr -d '\r')
     case $num in ''|0*|*[!0-9]*) logp "$repo: a PR row with a bad number was skipped"; continue ;; esac
